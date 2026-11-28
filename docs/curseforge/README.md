@@ -35,7 +35,7 @@ Uploaded files sit "Under Review" before they appear.
 |---|---|
 | `description.md` | Project description (Markdown). Images must be under 850 px wide (we use 836 px) |
 | `media/*.png` | The description's images, loaded from `main` on GitHub (repo must stay public) |
-| `gallery/*.png` | Gallery candidates. These are redrawn video stills (0.5 era), not in-game screenshots: replace them with real screenshots before uploading |
+| `gallery/*.png` | The gallery (uploaded in file order via Media > Add media > Upload or Drag Image). Drawn like the addon by `~/Videos/azeroth-survivors-intro/listing_shots.py`, not in-game captures: re-run it after any visible UI change and re-upload changed pictures |
 | `images/logo-400.png` | Project logo (the addon's own art); `logo-1024.png` the large copy |
 
 Settings: main category Minigames, also Miscellaneous; comments on; MIT; third-party distribution allowed.
