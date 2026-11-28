@@ -1,0 +1,58 @@
+# Uploads every published GitHub release to CurseForge (project "Scourge Survivors", id in the CF_PROJECT_ID
+# repo variable; token in the CF_API_TOKEN secret, CurseForge token "scourge-survivors CI").
+# The release flow stays local (tools/package.sh, gh release create vX dist/AzerothSurvivors-X.zip): publishing the
+# release (or publishing a draft) triggers this, which uploads that release's zip with its notes as the changelog.
+# Re-upload by hand: Actions > "curseforge" > Run workflow with the tag (gh workflow run curseforge.yml -f tag=v0.6.3).
+# Unset CF_PROJECT_ID to pause uploads.
+name: curseforge
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload (e.g. v0.6.3)
+        required: true
+      dry_run:
+        description: Only check (resolve the game version, print the metadata), don't upload
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tag
+        id: t
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.t.outputs.tag }}
+
+      - name: Release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.t.outputs.version }}
+        run: gh release download "v$V" -p "AzerothSurvivors-$V.zip" -D dist
+
+      - name: Upload to CurseForge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          CF_GAME_VERSIONS: ${{ vars.CF_GAME_VERSIONS }}
+          DRY: ${{ inputs.dry_run && '--dry-run' || '' }}
+          V: ${{ steps.t.outputs.version }}
+        run: |
+          if [ -z "$CF_PROJECT_ID" ]; then echo "CF_PROJECT_ID not set: skipping CurseForge"; exit 0; fi
+          [ -n "$CF_API_TOKEN" ] || { echo "::error::CF_API_TOKEN secret missing"; exit 1; }
+          python3 tools/publish_curseforge.py "dist/AzerothSurvivors-$V.zip" "$V" release $DRY

@@ -11,7 +11,14 @@ existing players keep their progress (`/scourge` was added). The GitHub repo is 
 
 ## Uploading a version
 
-After `gh release create v<version>`:
+**Automatic:** publishing a GitHub release (`gh release create vX ... --latest`, or publishing a draft) runs
+`.github/workflows/curseforge.yml`, which uploads that release's zip with its notes as the changelog. Repo secret
+`CF_API_TOKEN` (CurseForge token "scourge-survivors CI"; local copy `~/.config/curseforge/token`, 600), repo
+variable `CF_PROJECT_ID=1838199` (unset it to pause). Re-upload or check:
+`gh workflow run curseforge.yml -f tag=vX [-f dry_run=true]`. Keep the hidden class out of release notes: they
+become the CurseForge changelog.
+
+By hand, if the workflow can't be used:
 
 - **Web:** Files > Add File, choose `dist/AzerothSurvivors-<version>.zip`, display name
   `Scourge Survivors <version>`, game version **WoW Forever 1.60.1** (type `1.60.1` in the box: the list also has
