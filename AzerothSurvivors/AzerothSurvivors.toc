@@ -11,7 +11,10 @@ Content.lua
 ContentDK.lua
 Sim.lua
 Render.lua
+Radar.lua
 UI.lua
+Settings.lua
+Codex.lua
 Social.lua
 Main.lua
 Flight.lua
