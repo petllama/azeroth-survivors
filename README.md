@@ -8,7 +8,7 @@ Version 0.5.0 has six classes with 30 skills and 30 evolutions, treasure chests,
 
 Version 0.6.0 adds progression for players who have won it all: **Limit Break** level-ups once everything is maxed, an **Endless** mode after the win at 10:00, a bigger **Shop** (Revival, Amount, Cooldown, Area, Luck, Banish, Magnet, and prestige ranks 6-10) and **Ascension** levels A1-A10 per class.
 
-Version 0.7.0 adds quality of life: **music** (Tirisfal on the class screen, Naxxramas in a run, Kel'Thuzad's theme while the Frost Lich lives; the zone music returns when you close the window or enter combat), a **Settings** panel (class screen button or the gear next to Pause), a **minimap** radar in the arena's top-right corner, an **Evolution Codex** of every recipe you have discovered, and the pause screen now shows damage by skill and your build.
+Version 0.7.0 adds a **dash** (`Space`: a quick burst through the horde, 7 s cooldown), a **class ultimate** (`E`, charged by time and kills: Avenging Wrath, Shadow Dance, Tranquility, Time Warp, Summon Infernal, Rapid Fire) and **legendaries** (from 4:00 a chest may offer Thunderfury, Ashbringer, Frostmourne, Atiesh, Sulfuras, Thori'dal, the Warglaives or Val'anyr; Take or Leave, two per run; the Frost Lich's chest always offers one). It also adds quality of life: **music** (Tirisfal on the class screen, Naxxramas in a run, Kel'Thuzad's theme while the Frost Lich lives; the zone music returns when you close the window or enter combat), a **Settings** panel (class screen button or the gear next to Pause), a **minimap** radar in the arena's top-right corner, an **Evolution Codex** of every recipe you have discovered, and the pause screen now shows damage by skill and your build.
 
 ## Install
 
@@ -19,7 +19,7 @@ Built for WoW: Forever (interface 16001, a retail-based client). It uses only pl
 ## Play
 
 - `/azs` (or `/scourge`, `/survivors`, or the addon compartment button) opens the window. On the class screen `1`-`6` (or a click) starts that class and `SPACE` the highlighted one; the Shop, Curses, Achievements and Guild buttons open panels that `ESC` closes.
-- `WASD` / arrow keys move. `1` `2` `3` (`4` with Insight) or a click picks a level-up; `R` rerolls the cards, `S` skips the level and `B` banishes a card when you have rerolls / skips / banishes (see the Shop). At 10:00 `C` cashes out and `E` keeps going (Endless). `ESC` pauses; `Q` in the pause screen ends the run.
+- `WASD` / arrow keys move, `SPACE` dashes, `E` fires your class ultimate when its ring is full. `1` `2` `3` (`4` with Insight) or a click picks a level-up; `R` rerolls the cards, `S` skips the level and `B` banishes a card when you have rerolls / skips / banishes (see the Shop). At 10:00 `C` cashes out and `E` keeps going (Endless). `ESC` pauses; `Q` in the pause screen ends the run.
 - A treasure chest opens with `SPACE` (or `ENTER` / `1` / the button); `SPACE` again reveals the rest and continues.
 - Movement keys are captured only while a run is playing; on the title, pause and game-over screens your character can walk.
 - Entering real combat pauses the game and releases the keyboard (WoW forbids changing keyboard capture in combat).
