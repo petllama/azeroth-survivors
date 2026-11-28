@@ -952,3 +952,29 @@ function C.ZoneForName(name)
   end
   return nil
 end
+
+---------------------------------------------------------------------------
+-- 0.7 QoL helpers (read-only, used by the Evolution Codex; no data changes)
+---------------------------------------------------------------------------
+-- class id whose kit holds skill `id`; an evolved skill follows its recipe back to the base skill. nil = none.
+function C.SkillOwner(id)
+  for cid, cd in pairs(C.CLASSES) do
+    for _, k in ipairs(cd.kit or {}) do if k == id then return cid end end
+  end
+  for _, r in ipairs(C.EVOLUTIONS or {}) do if r.into == id then return C.SkillOwner(r.weapon) end end
+  return nil
+end
+
+-- every evolution recipe the player may see, in C.EVOLUTIONS order: { weapon, passive, into, class }.
+-- Recipes of a class that is not visible yet (hidden classes, see C.ClassVisible) are left out.
+function C.CodexRecipes(db)
+  local out = {}
+  for _, r in ipairs(C.EVOLUTIONS or {}) do
+    local cls = C.SkillOwner(r.weapon)
+    local visible = not cls or not C.ClassVisible or C.ClassVisible(cls, db or {})
+    if visible and C.WEAPONS[r.weapon] and C.WEAPONS[r.into] and C.PASSIVES[r.passive] then
+      out[#out + 1] = { weapon = r.weapon, passive = r.passive, into = r.into, class = cls }
+    end
+  end
+  return out
+end

@@ -3,10 +3,12 @@ local addonName, ns = ...
 local C, Sim, R, UI = ns.Content, ns.Sim, ns.Render, ns.UI
 
 local DEFAULTS = { anim = true, numbers = true, debug = false, scale = 1, runs = 0, class = "paladin", flightOffer = true, sound = true, gold = 0,
-  unlockedDK = false } -- the hidden class: set by the unlock_dk achievement (Frost Lich killed with 2+ curses)
+  unlockedDK = false, -- the hidden class: set by the unlock_dk achievement (Frost Lich killed with 2+ curses)
+  music = true, radar = true } -- 0.7: music on/off (sound = sound effects), the minimap radar
 -- db.meta = shop ranks, db.curses = active curses, db.ach = earned, db.guild = board,
--- db.asc[class] = highest Ascension unlocked, db.ascSel[class] = the level chosen for the next run
-local TABLES = { "meta", "curses", "ach", "guild", "asc", "ascSel" }
+-- db.asc[class] = highest Ascension unlocked, db.ascSel[class] = the level chosen for the next run,
+-- db.codex[evolved skill id] = true once that evolution happened (0.7 Evolution Codex)
+local TABLES = { "meta", "curses", "ach", "guild", "asc", "ascSel", "codex" }
 local frame, S
 local mode = "title" -- title | play | levelup | pause | over | chest | victory
 local banishMode = false -- B on the level-up screen: the next card picked is banished instead
@@ -78,6 +80,33 @@ function ns.Sfx(name)
   return true
 end
 
+---------------------------------------------------------------------------
+-- options: one code path for the slash commands and the settings panel
+---------------------------------------------------------------------------
+-- on/off settings (db field -> chat label)
+ns.TOGGLES = { music = "music", sound = "sound effects", numbers = "damage numbers", anim = "animations",
+  radar = "minimap", flightOffer = "offer to play on flights", debug = "debug overlay" }
+
+-- flips a db field (or sets it to `value`), applies it and returns the new value
+function ns.Toggle(field, value)
+  if value == nil then value = not ns.db[field] end
+  ns.db[field] = value and true or false
+  if field == "music" then ns.SyncMusic() end
+  if field == "radar" and not ns.db.radar then ns.Radar.Hide() end
+  if UI.SubOpen and UI.SubOpen() == "settings" then UI.RefreshSettings() end
+  return ns.db[field]
+end
+
+-- music for the current screen: menu on the class / results screens, battle in a run (boss track while the Frost
+-- Lich lives); none while closed, in real combat or with music off (the zone music plays then)
+local function musicWant()
+  if not frame or not frame:IsShown() or not ns.db or not ns.db.music or InCombatLockdown() then return nil end
+  if mode == "title" or mode == "over" then return "menu" end
+  if S and S.boss and not S.stress then return "boss" end
+  return "battle"
+end
+function ns.SyncMusic() ns.Music.Set(musicWant()) end
+
 local function viewR()
   local w, h = frame:GetSize()
   return math.sqrt(w * w + h * h) / 2
@@ -134,7 +163,8 @@ local hooks = {
     UI.Chest(s)
     if s.legendOffer then ns.Sfx("legendOffer") end
   end,
-  evolve = function(s, w)
+  evolve = function(s, w, r)
+    if not s.stress and ns.db and ns.db.codex then ns.db.codex[(r and r.into) or w.id] = true end -- Evolution Codex
     R.Fx(s, "evolve", w)
     UI.Banner(w.def.name .. "!", 1, 0.82, 0)
     ns.Sfx("evolve")
@@ -298,6 +328,7 @@ local function startRun()
   mode = "play"
   if stressCap then UI.Banner("Stress test: " .. stressCap .. " enemies, invulnerable", 0.6, 1, 0.6)
   elseif S.zdef then UI.Banner(S.zdef.name, 0.85, 0.8, 0.6) end
+  ns.SyncMusic()
 end
 
 local function pause(reason)
@@ -380,6 +411,7 @@ local function showTitle()
   mode = "title"
   UI.TitleBest(ns.db, ns.db.class)
   UI.Show("title")
+  ns.SyncMusic()
 end
 ns.ShowTitle = showTitle
 
@@ -475,6 +507,25 @@ local function close()
   frame:Hide()
 end
 
+-- the settings panel (title tab, the title bar's gear button, /azs settings); a run in play pauses first
+function ns.OpenSettings()
+  if not frame then return end
+  if UI.SubOpen() == "settings" then UI.ShowSub(nil) return end
+  if mode == "play" then pause() end
+  UI.ShowSub("settings")
+end
+
+function ns.SetScale(v)
+  ns.db.scale = clampScale(v)
+  frame:SetScale(ns.db.scale)
+  return ns.db.scale
+end
+
+function ns.ResetPosition()
+  frame:ClearAllPoints()
+  frame:SetPoint("CENTER")
+end
+
 ---------------------------------------------------------------------------
 -- for Flight.lua and other addons (same shape as FreedoomArcadeAPI: Open, Close(saveAndPause), IsOpen)
 ---------------------------------------------------------------------------
@@ -515,7 +566,7 @@ local function onKey(key, down)
     if key == "C" then ns.CashOut() else ns.KeepGoing() end
     return true
   end
-  if down and mode == "title" and key == "ESCAPE" and UI.SubOpen() then UI.ShowSub(nil) return true end
+  if down and key == "ESCAPE" and UI.SubOpen() then UI.ShowSub(nil) return true end -- a panel closes first
   -- 0.7: Space dashes and E fires the ultimate in play only (elsewhere both keep their old meanings)
   if down and mode == "play" and key == "SPACE" then ns.Dash() return true end
   if down and mode == "play" and key == "E" then ns.Ult() return true end
@@ -565,6 +616,7 @@ end
 local function held(a, b) return IsKeyDown(a) or IsKeyDown(b) end
 
 local function onUpdate(_, elapsed)
+  ns.SyncMusic()
   if not S then return end
   fpsAcc, fpsN = fpsAcc + elapsed, fpsN + 1
   if fpsAcc >= 0.5 then fps, fpsAcc, fpsN = fpsN / fpsAcc, 0, 0 end
@@ -584,6 +636,7 @@ local function onUpdate(_, elapsed)
   if mode == "play" or mode == "levelup" or mode == "chest" or mode == "victory" or S.state == "play" then
     R.Draw(S, mode == "play" and elapsed or 0)
   end
+  ns.Radar.Update(S, elapsed, mode, frame:GetWidth(), frame:GetHeight())
   local t2 = debugprofilestop()
   simMs = simMs * 0.9 + (t1 - t0) * 0.1
   drawMs = drawMs * 0.9 + (t2 - t1) * 0.1
@@ -652,9 +705,25 @@ local function build()
   end)
   pb:Disable()
   frame.pauseButton = pb
+  -- settings: a small gear left of Pause
+  local gear = CreateFrame("Button", nil, bar)
+  gear:SetSize(18, 18)
+  gear:SetPoint("RIGHT", pb, "LEFT", -4, 0)
+  gear:SetNormalTexture("Interface\\Icons\\INV_Misc_Gear_01")
+  gear:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+  gear:SetScript("OnClick", function() ns.OpenSettings() end)
+  gear:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText("Settings")
+    GameTooltip:Show()
+  end)
+  gear:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  frame.gearButton = gear
 
   R.Init(frame, w, h)
   UI.Init(frame)
+  ns.Radar.Init(frame)
 
   frame:EnableKeyboard(true)
   frame:SetScript("OnKeyDown", function(self, key)
@@ -666,9 +735,11 @@ local function build()
   frame:SetScript("OnShow", function(self)
     if not InCombatLockdown() then self:EnableKeyboard(true) end
     if mode == "title" then showTitle() end
+    ns.SyncMusic()
   end)
   frame:SetScript("OnHide", function()
       pause()
+      ns.Music.Stop() -- the zone music comes back
   end)
 end
 
@@ -697,6 +768,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     saveRun() -- a run in progress comes back with F9 / Continue
   elseif event == "PLAYER_REGEN_DISABLED" and frame then
     -- still allowed in this handler; afterwards keyboard propagation is locked
+      ns.Music.Stop()
       if frame:IsShown() then
       pause("|cffff4040You are in combat!|r  The game resumes control after combat.")
       frame:SetPropagateKeyboardInput(true)
@@ -705,6 +777,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
   elseif event == "PLAYER_REGEN_ENABLED" and frame and frame:IsShown() then
     frame:EnableKeyboard(true)
     if mode == "pause" then UI.Pause() end
+    ns.SyncMusic()
   end
 end)
 
@@ -718,28 +791,21 @@ SlashCmdList.AZEROTHSURVIVORS = function(msg)
     stressCap = nil
     if not ns.IsOpen() and ns.Flight.InFlight() then ns.Flight.Open() return end
     toggle()
-  elseif cmd == "debug" then
-    ns.db.debug = not ns.db.debug
-    P("debug overlay " .. (ns.db.debug and "on" or "off"))
-  elseif cmd == "anim" then
-    ns.db.anim = not ns.db.anim
-    P("animations " .. (ns.db.anim and "on" or "off"))
-  elseif cmd == "numbers" then
-    ns.db.numbers = not ns.db.numbers
-    P("damage numbers " .. (ns.db.numbers and "on" or "off"))
+  elseif cmd == "debug" or cmd == "anim" or cmd == "numbers" or cmd == "sound" or cmd == "music" or cmd == "radar"
+      or cmd == "flight" or cmd == "minimap" then
+    local field = ({ flight = "flightOffer", minimap = "radar" })[cmd] or cmd
+    P(ns.TOGGLES[field] .. " " .. (ns.Toggle(field) and "on" or "off"))
+  elseif cmd == "settings" or cmd == "options" then
+    if not ns.IsOpen() and not ns.Open() then return end
+    ns.OpenSettings()
   elseif cmd == "scale" and tonumber(arg) then
-    ns.db.scale = clampScale(tonumber(arg))
-    frame:SetScale(ns.db.scale)
-    P("scale " .. ns.db.scale)
+    P("scale " .. ns.SetScale(tonumber(arg)))
   elseif cmd == "stress" then
     if InCombatLockdown() then return P("not in combat") end
     stressCap = tonumber(arg) or 500
     ns.db.debug = true
     frame:Show()
     startRun()
-  elseif cmd == "sound" then
-    ns.db.sound = not ns.db.sound
-    P("sound " .. (ns.db.sound and "on" or "off"))
   elseif cmd == "board" then
     ns.Social.PrintBoard()
   elseif cmd == "build" then
@@ -749,20 +815,16 @@ SlashCmdList.AZEROTHSURVIVORS = function(msg)
     if not tl then P("no run yet") return end
     P(string.format("%s build (%s, %d:%02d):", tl.now and "current" or "last", tl.class, math.floor(tl.t / 60), math.floor(tl.t) % 60))
     for _, l in ipairs(tl.lines) do print("  " .. l) end
-  elseif cmd == "flight" then
-    ns.db.flightOffer = not ns.db.flightOffer
-    P("offer to play on flights " .. (ns.db.flightOffer and "on" or "off"))
   elseif cmd == "save" then
     ns.QuickSave()
   elseif cmd == "load" then
     if not ns.IsOpen() and not ns.Open() then return end
     ns.QuickLoad()
   elseif cmd == "reset" then
-    frame:ClearAllPoints()
-    frame:SetPoint("CENTER")
+    ns.ResetPosition()
     P("window position reset")
   else
-    P("/azs  open/close   /azs stress N  stress test with N enemies   /azs debug  fps overlay   /azs anim  animations on/off   /azs numbers  damage numbers   /azs sound  sound on/off   /azs board  guild leaderboard   /azs build  skills, passives and stats of the run   /azs flight  offer to play on flights   /azs save | load  quick save / load   /azs scale 0.8   /azs reset")
+    P("/azs  open/close   /azs stress N  stress test with N enemies   /azs debug  fps overlay   /azs anim  animations on/off   /azs numbers  damage numbers   /azs sound  sound effects on/off   /azs music  music on/off   /azs radar  minimap on/off   /azs settings   /azs board  guild leaderboard   /azs build  skills, passives and stats of the run   /azs flight  offer to play on flights   /azs save | load  quick save / load   /azs scale 0.8   /azs reset")
   end
 end
 

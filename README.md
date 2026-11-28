@@ -8,6 +8,8 @@ Version 0.5.0 has six classes with 30 skills and 30 evolutions, treasure chests,
 
 Version 0.6.0 adds progression for players who have won it all: **Limit Break** level-ups once everything is maxed, an **Endless** mode after the win at 10:00, a bigger **Shop** (Revival, Amount, Cooldown, Area, Luck, Banish, Magnet, and prestige ranks 6-10) and **Ascension** levels A1-A10 per class.
 
+Version 0.7.0 adds quality of life: **music** (Tirisfal on the class screen, Naxxramas in a run, Kel'Thuzad's theme while the Frost Lich lives; the zone music returns when you close the window or enter combat), a **Settings** panel (class screen button or the gear next to Pause), a **minimap** radar in the arena's top-right corner, an **Evolution Codex** of every recipe you have discovered, and the pause screen now shows damage by skill and your build.
+
 ## Install
 
 Download `AzerothSurvivors-<version>.zip` from [Releases](https://github.com/petllama/azeroth-survivors/releases) and unzip it into `World of Warcraft/_forever_/Interface/AddOns/` so you get `AddOns/AzerothSurvivors/AzerothSurvivors.toc`. A first install needs a full game restart; updates need `/reload`, except 0.5.0, which adds a file (`Social.lua`): restart the game once.
@@ -28,7 +30,13 @@ On the game-over screen `SPACE` replays the same class and `C` returns to class 
 
 **Flights:** like Polestar's Freedoom Arcade. On a flight with a minute or more to go (out of combat, outside instances) a small card asks *Do you want to play Azeroth Survivors while waiting?* (Play, Not now, Don't ask again); after that a *Play Azeroth Survivors* button stays while you fly. When the flight time is known (learned on an earlier landing of that route, or taken from Polestar's own flight recordings), the run is saved, paused and closed ten seconds before landing; on a route with only an estimate (first flight, no Polestar record) it stays open until you actually land. A fight on the way or the landing itself also saves, pauses and closes it, so your keys are yours again. It sits under Polestar's flight timer when that is shown. `/azs flight` turns the offer on or off.
 
-Other commands: `/azs save` / `/azs load`, `/azs flight`, `/azs sound` (sound effects on/off), `/azs board` (guild leaderboard in chat), `/azs build` (skills, passives, Limit Break and stats of the current or last run), `/azs anim` (movement animations on/off), `/azs debug` (fps / sim / draw ms overlay), `/azs stress 600` (stress test with 600 enemies, invulnerable), `/azs numbers` (damage numbers on/off), `/azs scale 0.8`, `/azs reset` (window position).
+**Settings:** the Settings button on the class screen or the gear in the title bar (a run pauses) turns music, sound effects, damage numbers, animations, the minimap and the flight offer on or off, sets the window scale (0.6-1.2) and resets the window position. Each also has its slash command. Music uses WoW's own music files through the Music channel, so the game's music volume applies; no game setting is changed.
+
+**Minimap:** a small radar in the top-right corner of the arena shows you in the middle, the screen's area, and dots for treasure chests (gold), the gold goblin (yellow), braziers (orange), elites (purple) and the Frost Lich (red). Anything farther away sits on the rim in its direction. `/azs radar` turns it off.
+
+**Evolution Codex:** the Codex button on the class screen lists every evolution recipe (skill + passive); the result shows as ??? until you have evolved it once.
+
+Other commands: `/azs settings`, `/azs music` (music on/off), `/azs radar` (minimap on/off), `/azs save` / `/azs load`, `/azs flight`, `/azs sound` (sound effects on/off), `/azs board` (guild leaderboard in chat), `/azs build` (skills, passives, Limit Break and stats of the current or last run), `/azs anim` (movement animations on/off), `/azs debug` (fps / sim / draw ms overlay), `/azs stress 600` (stress test with 600 enemies, invulnerable), `/azs numbers` (damage numbers on/off), `/azs scale 0.8`, `/azs reset` (window position).
 
 ## Classes
 

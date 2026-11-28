@@ -123,6 +123,10 @@ SOUNDKIT = { UI_GARRISON_COMMAND_TABLE_FOLLOWER_LEVEL_UP = 46893, UI_GARRISON_CO
   UI_72_ARTIFACT_FORGE_ACTIVATE_FINAL_TIER = 83681, UI_RUNECARVING_SELECT_LEGENDARY_POWER = 166310 }
 local played = {}
 function PlaySound(id) assert(type(id) == "number", "PlaySound needs a SoundKit id"); played[id] = (played[id] or 0) + 1; return true end
+-- music (0.7): PlayMusic takes a FileDataID since 8.2 (paths dropped); the calls are recorded in order
+local music = {}
+function PlayMusic(id) assert(type(id) == "number", "PlayMusic needs a FileDataID"); music[#music + 1] = id; return true end
+function StopMusic() music[#music + 1] = "stop" end
 -- guild / addon messages
 _G.__inGuild = false
 function IsInGuild() return _G.__inGuild end
@@ -1564,7 +1568,6 @@ do
   settle()
   print("hidden class ok: hidden before, 1 curse no unlock, 2 curses unlock + toast + sound, 7 cards, key 7, kit, ghoul, Death Coil heal, evolved: " .. table.concat(evolved, ", "))
 end
-
 -- 0.7 gameplay: Space dashes in play (and keeps its old meanings elsewhere), E fires the class ultimate (and keeps
 -- going at the victory panel), legendaries from chests (Take / Leave), their HUD, tally, results rows and saves
 do
@@ -1857,6 +1860,396 @@ do
   end
   checkTitleLayout("0.7 class cards")
   print("legendaries ok: none before 4:00, boss chest offers, Leave = upgrades, Take x2, never a duplicate, slots full, HUD, tally, save v4, every effect, Val'anyr, caps; E at victory; class cards")
+end
+
+-- 0.7 QoL: music, settings panel, minimap radar, Evolution Codex, damage bars on the pause screen
+do
+  local UI, Sim, C, Radar = ns.UI, ns.Sim, ns.Content, ns.Radar
+  local function mode() return select(2, ns.State()) end
+  local function toTitle()
+    if not frame._shown then try(SlashCmdList.AZEROTHSURVIVORS, "") end
+    if UI.SubOpen() then UI.ShowSub(nil) end
+    for _ = 1, 20 do
+      local m = mode()
+      if m == "title" then return end
+      if m == "over" then key("C", true)
+      elseif m == "levelup" then key("1", true)
+      elseif m == "chest" then key("SPACE", true)
+      elseif m == "victory" then key("C", true)
+      elseif m == "play" then key("ESCAPE", true)
+      elseif m == "pause" then key("Q", true) end
+    end
+    assert(mode() == "title", "could not reach the class screen, at " .. tostring(mode()))
+  end
+  local function play(n)
+    for _ = 1, n do
+      tick(dt)
+      local m = mode()
+      if m == "levelup" then key("1", true) elseif m == "chest" then key("SPACE", true); key("SPACE", true) end
+    end
+  end
+
+  -- layout: rectangles from each region's last SetPoint, relative to the window (W x H); SetAllPoints = parent
+  local W, H = 1200, 760
+  local function textSize(r)
+    local s = (r._text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local size, lines, longest = r._fsize or 12, 0, 0
+    for line in (s .. "\n"):gmatch("(.-)\n") do
+      local w = #line * size * 0.52
+      local n = (r._w > 0 and w > r._w) and math.ceil(w / r._w) or 1
+      lines = lines + n
+      longest = math.max(longest, r._w > 0 and math.min(w, r._w) or w)
+    end
+    return (r._w > 0 and r._w or longest), lines * size * 1.2
+  end
+  local function frac(p)
+    return p:match("LEFT") and 0 or (p:match("RIGHT") and 1 or 0.5), p:match("TOP") and 1 or (p:match("BOTTOM") and 0 or 0.5)
+  end
+  local rect
+  rect = function(r)
+    if r == frame then return 0, 0, W, H end
+    local pt = r._pt
+    if not pt then return rect(r._parent) end
+    local w, h = r._w, r._h
+    if r._kind == "FontString" then w, h = textSize(r) end
+    local rx, ry, rw, rh = rect(pt[2] or r._parent)
+    local ax, ay = frac(pt[3])
+    local px, py = frac(pt[1])
+    return rx + rw * ax + pt[4] - w * px, ry + rh * ay + pt[5] - h * py, w, h
+  end
+  local function box(r, name) local x, y, w, h = rect(r); return { r = r, x = x, y = y, w = w, h = h, name = name or r._text or r._kind } end
+  local function overlap(a, b) return a.x < b.x + b.w - 1 and b.x < a.x + a.w - 1 and a.y < b.y + b.h - 1 and b.y < a.y + a.h - 1 end
+  local function inside(a, b) return a.x >= b.x - 0.5 and a.y >= b.y - 0.5 and a.x + a.w <= b.x + b.w + 0.5 and a.y + a.h <= b.y + b.h + 0.5 end
+  local function desc(b) return string.format("%s (%.0f,%.0f %.0fx%.0f)", tostring(b.name):sub(1, 32), b.x, b.y, b.w, b.h) end
+  -- every box inside `outer`, none overlapping
+  local function check(label, boxes, outer)
+    for i, a in ipairs(boxes) do
+      assert(inside(a, outer), label .. ": " .. desc(a) .. " leaves " .. desc(outer))
+      for j = i + 1, #boxes do assert(not overlap(a, boxes[j]), label .. ": " .. desc(a) .. " overlaps " .. desc(boxes[j])) end
+    end
+    return #boxes
+  end
+  local SIZES = { { 1200, 760, "default 1200x760" }, { 1000, 700, "minimum 1000x700" } }
+  local function atSizes(f) for _, sz in ipairs(SIZES) do W, H = sz[1], sz[2]; f(sz[3]) end; W, H = 1200, 760 end
+
+  ---------------------------------------------------------------- music
+  toTitle()
+  try(SlashCmdList.AZEROTHSURVIVORS, "") -- close
+  assert(not frame._shown, "window closed")
+  assert(ns.db.music == true, "music defaults on")
+  local T = ns.Music.TRACKS
+  local function last() return music[#music] end
+  local n0 = #music
+  try(SlashCmdList.AZEROTHSURVIVORS, "")
+  assert(mode() == "title" and last() == T.menu, "menu music on the class screen: " .. tostring(last()))
+  for _ = 1, 30 do tick(dt) end
+  assert(#music == n0 + 1, "the track is not restarted every frame")
+  key("1", true)
+  assert(mode() == "play" and last() == T.battle, "battle music in a run")
+  local S = ns.State()
+  S.invuln = true
+  key("ESCAPE", true); tick(dt)
+  assert(mode() == "pause" and last() == T.battle, "pausing keeps the battle music")
+  key("ESCAPE", true); tick(dt)
+  local boss = Sim.SpawnEnemy(S, "boss", S.p.x + 300, S.p.y, true)
+  tick(dt)
+  assert(last() == T.boss, "boss music while the Frost Lich lives")
+  Sim.Damage(S, boss, 1e9); play(2)
+  assert(last() == T.battle, "battle music again after the boss")
+  fireAll("PLAYER_REGEN_DISABLED"); _G.__inCombat = true
+  tick(dt)
+  assert(last() == "stop", "real combat stops the music (zone music returns)")
+  local nC = #music
+  tick(dt); assert(#music == nC, "no music while in combat")
+  _G.__inCombat = false; fireAll("PLAYER_REGEN_ENABLED"); tick(dt)
+  assert(last() == T.battle, "battle music back after combat")
+  try(SlashCmdList.AZEROTHSURVIVORS, "") -- close
+  assert(last() == "stop", "closing the window stops the music")
+  try(SlashCmdList.AZEROTHSURVIVORS, ""); tick(dt)
+  assert(last() == T.battle, "reopening a paused run: battle music")
+  -- the flight landing guard closes through PutAway: stopped too
+  ns.PutAway()
+  assert(not frame._shown and last() == "stop", "put away for a landing: music stopped")
+  try(SlashCmdList.AZEROTHSURVIVORS, ""); tick(dt)
+  try(SlashCmdList.AZEROTHSURVIVORS, "music")
+  assert(ns.db.music == false and last() == "stop", "/azs music off stops it")
+  local nOff = #music
+  toTitle(); for _ = 1, 10 do tick(dt) end
+  assert(#music == nOff, "no music while off")
+  try(SlashCmdList.AZEROTHSURVIVORS, "music")
+  assert(ns.db.music == true and last() == T.menu, "/azs music on: the class screen's track")
+  local evOver = false
+  key("1", true); S = ns.State(); key("ESCAPE", true); key("Q", true); tick(dt)
+  assert(mode() == "over" and last() == T.menu, "results screen: menu music")
+  print(string.format("music ok: menu %d, battle %d, boss %d; stops on close, combat, put-away and off; %d calls", T.menu, T.battle, T.boss, #music))
+
+  ---------------------------------------------------------------- settings: same fields as the slash commands
+  toTitle()
+  UI.panels.title.tabs.settings:Click()
+  local sp = UI.subs.settings
+  assert(UI.SubOpen() == "settings" and sp._shown, "Settings tab opens the panel")
+  local SLASH = { music = "music", sound = "sound", numbers = "numbers", anim = "anim", radar = "radar", flightOffer = "flight" }
+  for _, r in ipairs(sp.rows) do
+    local f = r.key
+    assert(SLASH[f], "setting without a slash command: " .. f)
+    local v0 = ns.db[f]
+    assert(r.check._checked == v0, f .. ": check shows the db value")
+    r.check:Click()
+    assert(ns.db[f] == not v0 and r.check._checked == ns.db[f], f .. ": the check flips db." .. f)
+    try(SlashCmdList.AZEROTHSURVIVORS, SLASH[f])
+    assert(ns.db[f] == v0 and r.check._checked == v0, f .. ": /azs " .. SLASH[f] .. " flips it back and the panel follows")
+  end
+  local sl = sp.scale.slider
+  local s0 = ns.db.scale
+  sl._scripts.OnValueChanged(sl, 0.8, true)
+  assert(ns.db.scale == s0, "scale applies on release, not mid-drag")
+  sl._scripts.OnMouseUp(sl)
+  assert(math.abs(ns.db.scale - 0.8) < 1e-9 and sp.scale.val._text == "0.80", "slider sets db.scale")
+  sp.scale.plus:Click()
+  assert(math.abs(ns.db.scale - 0.85) < 1e-9, "+ steps 0.05")
+  try(SlashCmdList.AZEROTHSURVIVORS, "scale 1")
+  UI.RefreshSettings()
+  assert(ns.db.scale == 1 and sp.scale.val._text == "1.00", "/azs scale and the slider share db.scale")
+  sl._scripts.OnValueChanged(sl, 0.3, true); sl._scripts.OnMouseUp(sl)
+  assert(math.abs(ns.db.scale - UI.SCALE_MIN) < 1e-9, "slider clamps to 0.6")
+  try(SlashCmdList.AZEROTHSURVIVORS, "scale 1")
+  frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -40)
+  sp.reset:Click()
+  assert(frame._pt[1] == "CENTER", "Reset window position")
+  frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -40)
+  try(SlashCmdList.AZEROTHSURVIVORS, "reset")
+  assert(frame._pt[1] == "CENTER", "/azs reset")
+  -- layout: every row's parts inside it, rows inside the panel and above Back, at both window sizes
+  atSizes(function(label)
+    local pb = box(sp)
+    local list = {}
+    for _, r in ipairs(sp.rows) do
+      local rb = box(r, r.key)
+      list[#list + 1] = rb
+      check("settings " .. r.key .. " (" .. label .. ")", { box(r.name), box(r.desc), box(r.check, "check") }, rb)
+    end
+    local sc = sp.scale
+    local scb = box(sc, "scale row")
+    list[#list + 1] = scb
+    check("settings scale (" .. label .. ")", { box(sc.name), box(sc.minus, "-"), box(sc.slider, "slider"), box(sc.plus, "+"), box(sc.val) }, scb)
+    list[#list + 1] = box(sp.reset, "reset")
+    list[#list + 1] = box(sp.title)
+    list[#list + 1] = box(sp.head)
+    check("settings panel (" .. label .. ")", list, { x = pb.x, y = pb.y + 36, w = pb.w, h = pb.h - 36, name = "panel above Back" })
+    assert(inside(pb, { x = 0, y = 0, w = W, h = H }), "settings panel leaves the window at " .. label)
+  end)
+  key("ESCAPE", true)
+  assert(not UI.SubOpen() and mode() == "title", "ESC closes the settings panel")
+  -- the gear button in the title bar: pauses a run and opens the panel over the pause screen
+  key("1", true)
+  assert(mode() == "play", "run for the gear button")
+  frame.gearButton:Click()
+  assert(mode() == "pause" and UI.SubOpen() == "settings" and sp._shown and UI.panels.pause._shown, "gear pauses and opens Settings")
+  key("ESCAPE", true)
+  assert(mode() == "pause" and not UI.SubOpen(), "ESC closes the panel first, the run stays paused")
+  frame.gearButton:Click(); frame.gearButton:Click()
+  assert(not UI.SubOpen(), "the gear toggles the panel")
+  try(SlashCmdList.AZEROTHSURVIVORS, "settings")
+  assert(UI.SubOpen() == "settings", "/azs settings")
+  key("ESCAPE", true); key("ESCAPE", true)
+  assert(mode() == "play", "then ESC resumes")
+  print(string.format("settings ok: %d toggles flip the slash commands' fields, scale slider 0.6-1.2, reset, gear button, layout at 1200x760 and 1000x700", #sp.rows))
+
+  ---------------------------------------------------------------- pause screen: damage bars and build tally
+  S = ns.State()
+  S.invuln = true
+  for _, id in ipairs(C.CLASSES[S.class].kit) do if not S.weapons[id] and #S.wlist < S.wslots then Sim.AddWeapon(S, id) end end
+  for id in pairs(C.PASSIVES) do if #S.plist < C.PASSIVE_SLOTS and not S.passives[id] then Sim.AddPassive(S, id) end end
+  for _ = 1, 4 do Sim.AddLimit(S, "might") end
+  for j = 1, 12 do Sim.SpawnEnemy(S, "brute", S.p.x + math.cos(j) * 120, S.p.y + math.sin(j) * 120, true) end
+  play(60 * 8)
+  if mode() ~= "play" then play(1) end
+  -- worst case for the merge: one extra tally line (legendaries) on top of the current ones
+  local realTally = UI.BuildTally
+  UI.BuildTally = function(s)
+    local l = realTally(s)
+    l[#l + 1] = "|cffffd100Legendaries|r  Thunderfury (hits chain lightning), Ashbringer (+20% damage, kills heal)"
+    return l
+  end
+  key("ESCAPE", true)
+  local pz = UI.panels.pause
+  assert(mode() == "pause" and pz._shown, "paused")
+  local nDmg = 0
+  for id, a in pairs(S.dmgBy) do if a >= 1 then nDmg = nDmg + 1 end end
+  local shownRows = 0
+  for _, r in ipairs(pz.rows) do if r._shown then shownRows = shownRows + 1 end end
+  assert(nDmg > 0 and shownRows == math.min(nDmg, #pz.rows) and pz.dmgHead._shown, "pause shows the damage rows: " .. shownRows .. " of " .. nDmg)
+  -- same order and colours as the results screen
+  UI.FillDamage(UI.panels.over.rows, nil, S)
+  for i, r in ipairs(pz.rows) do
+    local o = UI.panels.over.rows[i]
+    assert(r._shown == o._shown and (not r._shown or (r.name._text == o.name._text and r.icon._tex == o.icon._tex)), "pause row " .. i .. " matches the results row")
+  end
+  assert(pz.build._text:find("Skills", 1, true) and pz.build._text:find("Stats", 1, true) and pz.build._text:find("Limit Break", 1, true), "pause shows the build tally")
+  assert(pz.sub._text:find("resume", 1, true), "pause keeps the keys line")
+  atSizes(function(label)
+    local list = { box(pz.title), box(pz.sub), box(pz.dmgHead) }
+    for i, r in ipairs(pz.rows) do if r._shown then list[#list + 1] = box(r, "damage row " .. i) end end
+    list[#list + 1] = box(pz.build, "build tally")
+    check("pause (" .. label .. ")", list, { x = 0, y = 0, w = W, h = H, name = "window" })
+  end)
+  -- a reason line (combat / loaded save) still fits
+  UI.Pause("|cffff4040You are in combat!|r  The game resumes control after combat.", S)
+  atSizes(function(label)
+    local list = { box(pz.title), box(pz.sub), box(pz.dmgHead) }
+    for i, r in ipairs(pz.rows) do if r._shown then list[#list + 1] = box(r, "damage row " .. i) end end
+    list[#list + 1] = box(pz.build, "build tally")
+    check("pause with a reason (" .. label .. ")", list, { x = 0, y = 0, w = W, h = H, name = "window" })
+  end)
+  UI.BuildTally = realTally
+  key("ESCAPE", true)
+  print(string.format("pause ok: %d damage rows like the results screen, build tally (+1 extra line), no overlaps at 1200x760 and 1000x700", shownRows))
+
+  ---------------------------------------------------------------- minimap radar
+  assert(mode() == "play" and ns.db.radar, "radar run")
+  play(2)
+  assert(Radar.root._shown, "radar shown in play")
+  local u0 = Radar.updates
+  for _ = 1, 60 do tick(1 / 60) end
+  local per = Radar.updates - u0
+  assert(per >= 9 and per <= 11, "radar updates about every 0.1 s: " .. per .. " in 1 s")
+  -- clear the field, then one of each
+  for i = 1, S.nE do S.enemies[i].dead = true end
+  for i = 1, S.nI do S.items[i].dead = true end
+  play(1)
+  local far = Sim.SpawnEnemy(S, "elite", S.p.x + 5000, S.p.y, true); far.root = 1e9
+  local gob = Sim.SpawnEnemy(S, "goblin", S.p.x - 200, S.p.y + 100, true); gob.root = 1e9
+  local brz = Sim.SpawnEnemy(S, "brazier", S.p.x, S.p.y - 300, true)
+  local bs = Sim.SpawnEnemy(S, "boss", S.p.x, S.p.y + 9000, true); bs.root = 1e9
+  Sim.DropItem(S, "chest", S.p.x + 400, S.p.y + 400, 1)
+  S.arena = { x = S.p.x, y = S.p.y, r = 600 }
+  for _ = 1, 8 do tick(1 / 60) end
+  local seen = {}
+  for i = 1, Radar.nDots do
+    local d = Radar.dots[i]
+    seen[d.style] = seen[d.style] or {}
+    table.insert(seen[d.style], d)
+    assert(math.sqrt(d.dx * d.dx + d.dy * d.dy) <= Radar.RIM + 1e-6, "dot outside the rim")
+  end
+  for _, st in ipairs({ "elite", "goblin", "brazier", "boss", "chest", "arena" }) do assert(seen[st], "radar shows " .. st) end
+  local e1 = seen.elite[1]
+  assert(math.abs(e1.dx - Radar.RIM) < 0.01 and math.abs(e1.dy) < 1 and e1.clamped, "a far elite is clamped to the rim on its side")
+  local b1 = seen.boss[1]
+  assert(b1.clamped and b1.dy > Radar.RIM - 1e-6, "the boss far above: clamped at the top")
+  assert(not seen.goblin[1].clamped and seen.goblin[1].dx < 0 and seen.goblin[1].dy > 0, "goblin up-left, inside")
+  assert(#seen.arena == 16, "arena ring: 16 points")
+  S.arena = nil
+  for i = Radar.nDots + 1, #Radar.dots do assert(not Radar.dots[i]._shown, "pooled dots beyond the count are hidden") end
+  local pool = #Radar.dots
+  for _ = 1, 30 do tick(1 / 60) end
+  assert(#Radar.dots == pool, "no new textures while the scene stays the same")
+  -- layout: inside the window, clear of the kills / gold / mode lines, the boss bar, skill slots and Limit Break
+  atSizes(function(label)
+    local rb = box(Radar.root, "radar")
+    assert(inside(rb, { x = 0, y = 0, w = W, h = H }), "radar leaves the window at " .. label)
+    -- every HUD region, shown or not (skill slots fill up), the right-hand lines at their longest
+    local others = {}
+    for _, c in ipairs(UI.hud._children) do
+      if c._pt and c ~= Radar.root then
+        if c._kind == "FontString" then
+          if c._pt[1]:match("RIGHT") then c._text = "Ascension 10   Endless" end
+          if (c._text or "") ~= "" then others[#others + 1] = box(c) end
+        else
+          others[#others + 1] = box(c, c._kind .. " " .. (c._w or 0) .. "x" .. (c._h or 0))
+        end
+      end
+    end
+    assert(#others >= 10, "found the HUD regions: " .. #others)
+    for _, o in ipairs(others) do
+      if o.w > 0 and o.h > 0 and o.w < W - 1 then -- the full-width XP bar is above the radar by its own check
+        assert(not overlap(rb, o), "radar overlaps the HUD at " .. label .. ": " .. desc(o) .. " and " .. desc(rb))
+      end
+    end
+    assert(rb.y + rb.h <= H - 62, "radar below the right-hand HUD lines")
+  end)
+  try(SlashCmdList.AZEROTHSURVIVORS, "radar")
+  tick(dt)
+  assert(not ns.db.radar and not Radar.root._shown, "/azs radar hides it")
+  try(SlashCmdList.AZEROTHSURVIVORS, "radar"); tick(dt)
+  assert(Radar.root._shown, "and shows it again")
+  print(string.format("radar ok: %d updates/s, chest goblin brazier elite boss arena dots, far ones clamped to the rim, %d pooled dots, top-right below the HUD lines at 1200x760 and 1000x700", per, pool))
+
+  ---------------------------------------------------------------- Evolution Codex
+  assert(next(ns.db.codex), "earlier chest evolutions were recorded in db.codex")
+  ns.db.codex = {} -- an existing player: starts empty
+  local unl = ns.db.unlockedDK
+  ns.db.unlockedDK = false
+  toTitle()
+  UI.panels.title.tabs.codex:Click()
+  local cp = UI.subs.codex
+  assert(UI.SubOpen() == "codex" and cp._shown, "Codex tab opens the panel")
+  local nVisible = #C.CodexRecipes(ns.db)
+  assert(cp.total == nVisible and cp.got == 0 and cp.head._text:find("0 / " .. nVisible, 1, true), "0 / n discovered: " .. cp.head._text)
+  for _, r in ipairs(cp.rows) do
+    if r._shown then
+      assert(r.result._text:find("???", 1, true), "undiscovered rows read ???")
+      assert(C.SkillOwner(r.id) ~= "deathknight", "hidden-class recipe shown before the unlock")
+    end
+  end
+  local function layoutCodex(label)
+    atSizes(function(sz)
+      local pb = box(cp)
+      assert(inside(pb, { x = 0, y = 0, w = W, h = H }), "codex leaves the window")
+      local list = { box(cp.title), box(cp.head) }
+      for i, r in ipairs(cp.rows) do
+        if r._shown then
+          local rb = box(r, r.id)
+          list[#list + 1] = rb
+          check("codex row " .. r.id .. " (" .. label .. ", " .. sz .. ")", { box(r.base, "base"), box(r.pas, "passive"), box(r.arrow), box(r.evo, "evo"), box(r.name), box(r.result) }, rb)
+        end
+      end
+      check("codex (" .. label .. ", " .. sz .. ")", list, { x = pb.x, y = pb.y + 36, w = pb.w, h = pb.h - 36, name = "panel above Back" })
+    end)
+  end
+  layoutCodex("hidden class locked")
+  key("ESCAPE", true)
+  -- a chest evolution in a live run records it
+  key("1", true)
+  S = ns.State()
+  S.invuln = true
+  local rc
+  for _, x in ipairs(C.EVOLUTIONS) do if x.weapon == S.wlist[1].id then rc = x end end
+  while S.weapons[rc.weapon].level < C.MAX_WEAPON_LEVEL do Sim.LevelWeapon(S, rc.weapon) end
+  if not S.passives[rc.passive] then Sim.AddPassive(S, rc.passive) end
+  Sim.DropItem(S, "chest", S.p.x, S.p.y, 1)
+  tick(dt)
+  assert(mode() == "chest", "chest for the codex evolution")
+  key("SPACE", true)
+  assert(S.weapons[rc.into] and ns.db.codex[rc.into] == true, "evolving records db.codex[" .. rc.into .. "]")
+  key("SPACE", true)
+  toTitle()
+  UI.panels.title.tabs.codex:Click()
+  assert(cp.got == 1 and cp.head._text:find("1 / " .. nVisible, 1, true), "1 discovered")
+  local found
+  for _, r in ipairs(cp.rows) do if r._shown and r.id == rc.into then found = r end end
+  assert(found and found.result._text:find(C.WEAPONS[rc.into].name, 1, true), "the discovered row names the evolution")
+  key("ESCAPE", true)
+  -- the stress test does not count
+  -- hidden class unlocked: its recipes join
+  ns.db.unlockedDK = true
+  UI.panels.title.tabs.codex:Click()
+  local nAll = #C.CodexRecipes(ns.db)
+  assert(nAll > nVisible and cp.total == nAll, "hidden-class recipes after the unlock: " .. nVisible .. " -> " .. nAll)
+  local dkRows = 0
+  for _, r in ipairs(cp.rows) do if r._shown and C.SkillOwner(r.id) == "deathknight" then dkRows = dkRows + 1 end end
+  assert(dkRows == #C.CLASSES.deathknight.kit, "every hidden-class recipe shows: " .. dkRows)
+  layoutCodex("hidden class unlocked")
+  key("ESCAPE", true)
+  ns.db.unlockedDK = unl
+  -- title screen with the two new buttons, every optional widget shown
+  ns.db.asc.paladin = math.max(ns.db.asc.paladin or 0, 3); ns.db.ascSel.paladin = 2
+  ns.db.unlockedDK = true
+  UI.TitleBest(ns.db, "paladin")
+  UI.panels.title.cont:Show(); UI.panels.title.cont:SetText("Continue saved Death Knight run (09:59, level 63)   F9")
+  checkTitleLayout("Codex + Settings buttons, 7 classes, Ascension, Continue")
+  ns.db.unlockedDK = unl; ns.db.ascSel = {}
+  UI.TitleBest(ns.db, ns.db.class)
+  print(string.format("codex ok: empty start, 0/%d, chest evolution recorded, ??? until found, %d with the hidden class, layout at 1200x760 and 1000x700", nVisible, nAll))
 end
 try(SlashCmdList.AZEROTHSURVIVORS, "stress 600")
 for _ = 1, 600 do tick(dt) end

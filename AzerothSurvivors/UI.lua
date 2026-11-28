@@ -58,10 +58,67 @@ local function panel(name, parent)
   return p
 end
 
+-- damage-by-skill rows (results and pause screens): icon, name, bar, total and dps
+function UI.DamageRows(parent, n, top, step)
+  local rows = {}
+  for i = 1, n do
+    local r = CreateFrame("Frame", nil, parent)
+    r:SetSize(620, step - 4)
+    r:SetPoint("TOP", 0, top - (i - 1) * step)
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(20, 20)
+    r.icon:SetPoint("LEFT", 0, 0)
+    r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    r.name = font(r, 12, "")
+    r.name:SetPoint("LEFT", 26, 0)
+    r.name:SetWidth(170)
+    r.name:SetJustifyH("LEFT")
+    r.bar = bar(r, 1, 0.7, 0.2)
+    r.bar:SetPoint("LEFT", 200, 0)
+    r.bar:SetSize(250, 14)
+    r.val = font(r, 12, "")
+    r.val:SetPoint("LEFT", 458, 0)
+    r.val:SetWidth(162)
+    r.val:SetJustifyH("LEFT")
+    r:Hide()
+    rows[i] = r
+  end
+  return rows
+end
+
+-- fill damage rows from S.dmgBy, biggest first (skill colour, evolved names in gold); returns the entry count
+function UI.FillDamage(rows, head, S)
+  local list = {}
+  for id, amt in pairs(S.dmgBy or {}) do if amt >= 1 then list[#list + 1] = { id = id, amt = amt } end end
+  table.sort(list, function(a, b) return a.amt > b.amt end)
+  local top = list[1] and list[1].amt or 1
+  for i, r in ipairs(rows) do
+    local e = list[i]
+    if e then
+      local d = C.WEAPONS[e.id]
+      local src = SOURCES[e.id] or SOURCES.other
+      r.icon:SetTexture(d and d.icon or src.icon)
+      r.name:SetText(d and ((d.evolved and "|cffffd100" or "") .. d.name .. (d.evolved and "|r" or "")) or src.name)
+      local col = d and d.color or src.color
+      r.bar:SetStatusBarColor(col[1], col[2], col[3])
+      r.bar:SetMinMaxValues(0, top)
+      r.bar:SetValue(e.amt)
+      local since = S.gotAt and S.gotAt[e.id] or 0
+      r.val:SetText(string.format("%d  (%.0f dps)", floor(e.amt), e.amt / math.max(1, S.t - since)))
+      r:Show()
+    else
+      r:Hide()
+    end
+  end
+  if head then head:SetShown(#list > 0) end
+  return #list
+end
+
 function UI.Init(frame)
   hud = CreateFrame("Frame", nil, frame)
   hud:SetAllPoints()
   hud:SetFrameLevel(frame:GetFrameLevel() + 10)
+  UI.hud = hud
 
   xpBar = bar(hud, 0.25, 0.7, 1)
   xpBar:SetPoint("TOPLEFT", 0, 0)
@@ -287,17 +344,20 @@ function UI.Init(frame)
   asc.twist:SetTextColor(1, 0.6, 0.4)
   asc:Hide()
   t.asc = asc
-  local tabs = { { "shop", "Shop" }, { "curses", "Curses" }, { "ach", "Achievements" }, { "guild", "Guild" } }
+  local tabs = { { "shop", "Shop" }, { "curses", "Curses" }, { "ach", "Achievements" }, { "guild", "Guild" },
+    { "codex", "Codex" }, { "settings", "Settings" } }
   t.tabs = {}
   for i, tb in ipairs(tabs) do
     local b = CreateFrame("Button", nil, t, "UIPanelButtonTemplate")
     b:SetSize(140, 26)
-    b:SetPoint("BOTTOM", (i - 2.5) * 152, 16)
+    b:SetPoint("BOTTOM", (i - (#tabs + 1) / 2) * 152, 16) -- six 140 px buttons: 50..950 of a 1000 px window
     b:SetText(tb[2])
     b:SetScript("OnClick", function() UI.ShowSub(subOpen ~= tb[1] and tb[1] or nil) end)
     t.tabs[tb[1]] = b
   end
   UI.InitSubs(t)
+  if UI.InitCodex then UI.InitCodex(t) end -- Codex.lua
+  if UI.InitSettings then UI.InitSettings(frame) end -- Settings.lua (over the pause screen too)
 
   -- level up
   local l = panel("levelup", frame)
@@ -351,12 +411,24 @@ function UI.Init(frame)
   end
 
   -- pause
+  -- pause: the keys, then the run so far (damage by skill as on the results screen, and the build tally)
   local pz = panel("pause", frame)
-  pz.title = font(pz, 34)
-  pz.title:SetPoint("CENTER", 0, 40)
+  pz.title = font(pz, 30)
+  pz.title:SetPoint("TOP", 0, -22)
   pz.title:SetText("Paused")
-  pz.sub = font(pz, 14)
-  pz.sub:SetPoint("TOP", pz.title, "BOTTOM", 0, -16)
+  pz.sub = font(pz, 13)
+  pz.sub:SetPoint("TOP", 0, -64)
+  pz.sub:SetWidth(900)
+  pz.dmgHead = font(pz, 13)
+  pz.dmgHead:SetPoint("TOP", 0, -132)
+  pz.dmgHead:SetText("Damage by skill")
+  pz.dmgHead:SetTextColor(1, 0.82, 0)
+  pz.rows = UI.DamageRows(pz, 9, -152, 24)
+  pz.build = font(pz, 11, "")
+  pz.build:SetPoint("TOP", 0, -378)
+  pz.build:SetWidth(940)
+  pz.build:SetJustifyH("LEFT")
+  pz.build:SetSpacing(3)
 
   -- results (game over)
   local o = panel("over", frame)
@@ -369,29 +441,7 @@ function UI.Init(frame)
   o.dmgHead:SetPoint("TOP", 0, -196)
   o.dmgHead:SetText("Damage by skill")
   o.dmgHead:SetTextColor(1, 0.82, 0)
-  o.rows = {}
-  for i = 1, 9 do
-    local r = CreateFrame("Frame", nil, o)
-    r:SetSize(620, 22)
-    r:SetPoint("TOP", 0, -216 - (i - 1) * 26)
-    r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetSize(20, 20)
-    r.icon:SetPoint("LEFT", 0, 0)
-    r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    r.name = font(r, 12, "")
-    r.name:SetPoint("LEFT", 26, 0)
-    r.name:SetWidth(170)
-    r.name:SetJustifyH("LEFT")
-    r.bar = bar(r, 1, 0.7, 0.2)
-    r.bar:SetPoint("LEFT", 200, 0)
-    r.bar:SetSize(250, 14)
-    r.val = font(r, 12, "")
-    r.val:SetPoint("LEFT", 458, 0)
-    r.val:SetWidth(162)
-    r.val:SetJustifyH("LEFT")
-    r:Hide()
-    o.rows[i] = r
-  end
+  o.rows = UI.DamageRows(o, 9, -216, 26)
   o.ach = font(o, 13)
   o.ach:SetPoint("TOP", 0, -450)
   o.ach:SetWidth(760)
@@ -710,11 +760,21 @@ function UI.LimitLine(S)
   return #parts > 0 and ("Limit Break: " .. table.concat(parts, "  ")) or ""
 end
 
+-- the pause screen: reason, keys, then the run so far (damage bars and the build tally, Limit Break included)
 function UI.Pause(reason, S)
-  local lb = UI.LimitLine(S or ns.State())
-  panels.pause.sub:SetText((reason and (reason .. "\n\n") or "") ..
-    "|cffffd100P|r / |cffffd100ESC|r resume     |cffffd100F6|r quick save     |cffffd100F9|r quick load     |cffffd100Q|r end run" ..
-    (lb ~= "" and ("\n\n|cffffbf4d" .. lb .. "|r") or ""))
+  S = S or ns.State()
+  local pz = panels.pause
+  pz.sub:SetText((reason and (reason .. "\n") or "") ..
+    "|cffffd100P|r / |cffffd100ESC|r resume     |cffffd100F6|r quick save     |cffffd100F9|r quick load     |cffffd100Q|r end run"
+    .. "     |cffffd100Settings|r gear button")
+  if S and S.p then
+    UI.FillDamage(pz.rows, pz.dmgHead, S)
+    pz.build:SetText(table.concat(UI.BuildTally(S), "\n"))
+  else
+    for _, r in ipairs(pz.rows) do r:Hide() end
+    pz.dmgHead:Hide()
+    pz.build:SetText("")
+  end
   UI.Show("pause")
 end
 
@@ -746,29 +806,7 @@ function UI.Over(S, won, res)
     nc > 0 and string.format("   |cffff6060%d curse%s|r", nc, nc > 1 and "s" or "") or "",
     res.newBest and "   |cffffd100New best run!|r" or ""))
   -- damage bars, biggest first
-  local list = {}
-  for id, amt in pairs(S.dmgBy or {}) do if amt >= 1 then list[#list + 1] = { id = id, amt = amt } end end
-  table.sort(list, function(a, b) return a.amt > b.amt end)
-  local top = list[1] and list[1].amt or 1
-  for i, r in ipairs(o.rows) do
-    local e = list[i]
-    if e then
-      local d = C.WEAPONS[e.id]
-      local src = SOURCES[e.id] or SOURCES.other
-      r.icon:SetTexture(d and d.icon or src.icon)
-      r.name:SetText(d and ((d.evolved and "|cffffd100" or "") .. d.name .. (d.evolved and "|r" or "")) or src.name)
-      local col = d and d.color or src.color
-      r.bar:SetStatusBarColor(col[1], col[2], col[3])
-      r.bar:SetMinMaxValues(0, top)
-      r.bar:SetValue(e.amt)
-      local since = S.gotAt and S.gotAt[e.id] or 0
-      r.val:SetText(string.format("%d  (%.0f dps)", floor(e.amt), e.amt / math.max(1, S.t - since)))
-      r:Show()
-    else
-      r:Hide()
-    end
-  end
-  o.dmgHead:SetShown(#list > 0)
+  UI.FillDamage(o.rows, o.dmgHead, S)
   local names = {}
   for _, a in ipairs(res.ach or {}) do names[#names + 1] = a.name end
   o.ach:SetText(#names > 0 and ("Achievements earned: |cffffd100" .. table.concat(names, ", ") .. "|r") or "")
@@ -990,11 +1028,11 @@ end
 ---------------------------------------------------------------------------
 -- class screen sub panels: shop, curses, achievements, guild
 ---------------------------------------------------------------------------
-local function subPanel(t, name, title, width)
+local function subPanel(t, name, title, width, height, level)
   local p = CreateFrame("Frame", nil, t)
-  p:SetSize(width or 660, 540)
+  p:SetSize(width or 660, height or 540)
   p:SetPoint("TOP", 0, -64)
-  p:SetFrameLevel(t:GetFrameLevel() + 10)
+  p:SetFrameLevel(level or (t:GetFrameLevel() + 10))
   p:EnableMouse(true)
   local bg = p:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints()
@@ -1111,6 +1149,8 @@ function UI.InitSubs(t)
   end
 end
 
+UI.SubPanel = subPanel -- Codex.lua and Settings.lua
+
 function UI.SubOpen() return subOpen end
 
 function UI.ShowSub(name)
@@ -1123,6 +1163,7 @@ function UI.RefreshSub()
   local db = ns.db
   local p = subs[subOpen]
   if not p or not db then return end
+  if p.refresh then p.refresh(p, db) return end -- panels from other files (codex, settings)
   if subOpen == "shop" then
     p.head:SetText(string.format("|cffffd100%d gold|r to spend. Upgrades apply to every run from the next one on.", db.gold or 0))
     for _, r in ipairs(p.rows) do
