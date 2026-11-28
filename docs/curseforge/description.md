@@ -1,6 +1,6 @@
-![Azeroth Survivors: pick a class](https://raw.githubusercontent.com/petllama/azeroth-survivors/main/docs/curseforge/media/class-select.png)
+![Scourge Survivors: pick a class](https://raw.githubusercontent.com/petllama/azeroth-survivors/main/docs/curseforge/media/class-select.png)
 
-**Azeroth Survivors** is a Vampire Survivors-style arcade game that runs inside WoW: Forever. Survive the Scourge for 10 minutes: your spells cast themselves, you move, dodge and pick upgrades. Type `/azs` and play anywhere, or let it offer itself on long flights.
+**Scourge Survivors** is a Vampire Survivors-style arcade game that runs inside WoW: Forever. Survive the Scourge for 10 minutes: your spells cast themselves, you move, dodge and pick upgrades. Type `/azs` and play anywhere, or let it offer itself on long flights.
 
 ## What you get
 
@@ -34,7 +34,7 @@ On a flight with a minute or more to go, a small card asks if you want to play w
 
 ## Notes
 
-- Built for WoW: Forever (interface 16001). After installing or updating to a version that adds files, restart the game fully.
+- Built for WoW: Forever (interface 16001). It installs as the `AzerothSurvivors` folder, its original name; `/azs` still works. After installing or updating to a version that adds files, restart the game fully.
 - No other addon is required. With Polestar installed, its flight recordings make the flight timing exact.
 - The art is original, made for this addon.
 

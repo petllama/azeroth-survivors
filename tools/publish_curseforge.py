@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload a release zip to the Azeroth Survivors project on CurseForge.
+"""Upload a release zip to the Scourge Survivors project (id in docs/curseforge/project-id) on CurseForge.
 
 Usage: tools/publish_curseforge.py <zip> <version> [release|beta|alpha] [--dry-run]
 
@@ -125,7 +125,7 @@ def main():
     metadata = {
         "changelog": changelog(version),
         "changelogType": "markdown",
-        "displayName": "Azeroth Survivors %s" % version,
+        "displayName": "Scourge Survivors %s" % version,
         "gameVersions": ids,
         "releaseType": release_type,
         "relations": RELATIONS,

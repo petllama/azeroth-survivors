@@ -1,4 +1,6 @@
-# Azeroth Survivors
+# Scourge Survivors
+
+*Formerly Azeroth Survivors. On CurseForge as [Scourge Survivors](https://www.curseforge.com/wow/addons/scourge-survivors). The addon folder, saved data and `/azs` keep the old name, so updating keeps your progress.*
 
 A Vampire Survivors-style arcade game that runs inside WoW: Forever as an addon. Survive the Scourge for 10 minutes; spells cast themselves, you move and pick upgrades.
 
@@ -14,7 +16,7 @@ Built for WoW: Forever (interface 16001, a retail-based client). It uses only pl
 
 ## Play
 
-- `/azs` (or `/survivors`, or the addon compartment button) opens the window. On the class screen `1`-`6` (or a click) starts that class and `SPACE` the highlighted one; the Shop, Curses, Achievements and Guild buttons open panels that `ESC` closes.
+- `/azs` (or `/scourge`, `/survivors`, or the addon compartment button) opens the window. On the class screen `1`-`6` (or a click) starts that class and `SPACE` the highlighted one; the Shop, Curses, Achievements and Guild buttons open panels that `ESC` closes.
 - `WASD` / arrow keys move. `1` `2` `3` (`4` with Insight) or a click picks a level-up; `R` rerolls the cards, `S` skips the level and `B` banishes a card when you have rerolls / skips / banishes (see the Shop). At 10:00 `C` cashes out and `E` keeps going (Endless). `ESC` pauses; `Q` in the pause screen ends the run.
 - A treasure chest opens with `SPACE` (or `ENTER` / `1` / the button); `SPACE` again reveals the rest and continues.
 - Movement keys are captured only while a run is playing; on the title, pause and game-over screens your character can walk.

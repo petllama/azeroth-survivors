@@ -1,4 +1,4 @@
--- Azeroth Survivors: HUD and panels (title, level-up, pause, game over).
+-- Scourge Survivors: HUD and panels (title, level-up, pause, game over).
 local _, ns = ...
 local C, Sim = ns.Content, ns.Sim
 local UI = {}
@@ -124,7 +124,7 @@ function UI.Init(frame)
   local t = panel("title", frame)
   local title = font(t, 40)
   title:SetPoint("TOP", 0, -26)
-  title:SetText("Azeroth Survivors")
+  title:SetText("Scourge Survivors")
   title:SetTextColor(1, 0.82, 0)
   local sub = font(t, 14)
   sub:SetPoint("TOP", title, "BOTTOM", 0, -12)

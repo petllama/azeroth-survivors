@@ -1,4 +1,4 @@
--- Azeroth Survivors: window, input, game loop and slash commands.
+-- Scourge Survivors (formerly Azeroth Survivors): window, input, game loop and slash commands.
 local addonName, ns = ...
 local C, Sim, R, UI = ns.Content, ns.Sim, ns.Render, ns.UI
 
@@ -452,7 +452,7 @@ function ns.IsOpen() return frame and frame:IsShown() and true or false end
 
 function ns.Open()
   if not frame then return false end
-  if InCombatLockdown() then print("|cffffd100Azeroth Survivors|r: opens after the fight.") return false end
+  if InCombatLockdown() then print("|cffffd100Scourge Survivors|r: opens after the fight.") return false end
   frame:Show()
   return true
 end
@@ -600,7 +600,7 @@ local function build()
   local name = bar:CreateFontString(nil, "OVERLAY")
   name:SetFont(STANDARD_TEXT_FONT, 12, "")
   name:SetPoint("LEFT", 8, 0)
-  name:SetText("|cffffd100Azeroth Survivors|r   drag to move")
+  name:SetText("|cffffd100Scourge Survivors|r   drag to move")
   bar:EnableMouse(true)
   bar:RegisterForDrag("LeftButton")
   bar:SetScript("OnDragStart", function() frame:StartMoving() end)
@@ -641,7 +641,7 @@ end
 local function toggle()
   if not frame then return end
   if frame:IsShown() then close() return end
-  if InCombatLockdown() then print("|cffffd100Azeroth Survivors|r: not in combat.") return end
+  if InCombatLockdown() then print("|cffffd100Scourge Survivors|r: not in combat.") return end
   frame:Show()
 end
 
@@ -676,9 +676,10 @@ end)
 
 SLASH_AZEROTHSURVIVORS1 = "/azs"
 SLASH_AZEROTHSURVIVORS2 = "/survivors"
+SLASH_AZEROTHSURVIVORS3 = "/scourge"
 SlashCmdList.AZEROTHSURVIVORS = function(msg)
   local cmd, arg = (msg or ""):lower():match("^(%S*)%s*(.-)$")
-  local P = function(s) print("|cffffd100Azeroth Survivors|r: " .. s) end
+  local P = function(s) print("|cffffd100Scourge Survivors|r: " .. s) end
   if cmd == "" then
     stressCap = nil
     if not ns.IsOpen() and ns.Flight.InFlight() then ns.Flight.Open() return end

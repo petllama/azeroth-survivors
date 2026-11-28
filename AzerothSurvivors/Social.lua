@@ -1,4 +1,4 @@
--- Azeroth Survivors: guild leaderboard over addon messages.
+-- Scourge Survivors: guild leaderboard over addon messages.
 -- On a run end (in a guild) one message goes to GUILD: "R1:<class>:<seconds>:<kills>:<level>:<won 0|1>".
 -- 0.6: a run with Endless time or an Ascension level also sends the same line with two fields appended,
 -- ":<endless seconds>:<ascension>". Clients before 0.6 match the 6-field line exactly (anchored pattern), so
@@ -15,7 +15,7 @@ Social.PREFIX = PREFIX
 local MIN_GAP = 10 -- seconds between two sends, on top of one send per run end
 local lastSend
 
-local function P(s) print("|cffffd100Azeroth Survivors|r: " .. s) end
+local function P(s) print("|cffffd100Scourge Survivors|r: " .. s) end
 
 -- "R1:rogue:412:3021:31:0" or "R1:rogue:754:9021:71:1:154:3" -> record, or nil when malformed
 function Social.Parse(msg)

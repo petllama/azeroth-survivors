@@ -1,8 +1,8 @@
--- Azeroth Survivors on flights, the way Polestar offers Freedoom Arcade.
+-- Scourge Survivors on flights, the way Polestar offers Freedoom Arcade.
 --
 -- On a flight with SecondsLeft() at MIN_LEFT seconds or more, out of combat and outside instances, with
--- the game's window closed: once per flight a small card asks "Do you want to play Azeroth Survivors
--- while waiting?" (Play, Not now, Don't ask again: the setting off); after it, a "Play Azeroth Survivors"
+-- the game's window closed: once per flight a small card asks "Do you want to play Scourge Survivors
+-- while waiting?" (Play, Not now, Don't ask again: the setting off); after it, a "Play Scourge Survivors"
 -- row while the conditions hold. LANDING seconds before arrival with the window open: a raid-warning
 -- banner says so and the run is saved, paused and closed so the keys are the character's again. The
 -- landing itself (a loading screen ends a flight too) and a fight on the way do the same with the game
@@ -29,7 +29,7 @@ local SPEED, STOP, PATH = 30, 2, 1.3 -- yd/s, take-off and landing seconds, path
 local BOARD_WINDOW = 10
 local MIN_FLIGHT, MAX_FLIGHT = 5, 3600
 local CARD_W, PAD, BTN_H = 320, 12, 22
-local TITLE = "Azeroth Survivors"
+local TITLE = "Scourge Survivors"
 local ICON = "Interface\\Icons\\Spell_Shadow_RaiseDead"
 
 local flight   -- { from, to, start, total, source, boarded }
@@ -38,7 +38,7 @@ local trip     -- this flight's offer state { asked, warned, closedByUs }
 local driver, acc = nil, 0
 local card
 
-local function P(s) print("|cffffd100Azeroth Survivors|r: " .. s) end
+local function P(s) print("|cffffd100Scourge Survivors|r: " .. s) end
 local function onTaxi() return UnitOnTaxi and UnitOnTaxi("player") and true or false end
 local function now() return GetTime() end
 local function inInstance()
@@ -211,10 +211,10 @@ local function build()
   q.Title:SetPoint("TOPLEFT", q.Icon, "TOPRIGHT", 8, 1)
   q.Title:SetWidth(CARD_W - 2 * PAD - 24)
   q.Title:SetJustifyH("LEFT")
-  q.Title:SetText("Do you want to play Azeroth Survivors while waiting?")
+  q.Title:SetText("Do you want to play Scourge Survivors while waiting?")
   q.By = q:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   q.By:SetPoint("TOPLEFT", q.Title, "BOTTOMLEFT", 0, -3)
-  q.By:SetText("Azeroth Survivors by petllama")
+  q.By:SetText("Scourge Survivors by petllama")
   q.Play = CreateFrame("Button", nil, q, "UIPanelButtonTemplate")
   q.Play:SetSize(70, BTN_H)
   q.Play:SetPoint("BOTTOMRIGHT", -PAD, PAD)
@@ -235,7 +235,7 @@ local function build()
   local row = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   row:SetPoint("TOPLEFT", 5, -5)
   row:SetPoint("BOTTOMRIGHT", -5, 5)
-  row:SetText("Play Azeroth Survivors")
+  row:SetText("Play Scourge Survivors")
   row:SetScript("OnClick", function() F.Play() end)
   f.Row = row
 
@@ -305,8 +305,8 @@ local function tripTick()
       if ns.IsOpen() then
         local closed, saved = ns.PutAway()
         trip.closedByUs = closed
-        warn("Landing in 10 seconds", closed and (saved and "Azeroth Survivors is saved and paused." or "Azeroth Survivors is paused.")
-          or "Close Azeroth Survivors to get your keys back.")
+        warn("Landing in 10 seconds", closed and (saved and "Scourge Survivors is saved and paused." or "Scourge Survivors is paused.")
+          or "Close Scourge Survivors to get your keys back.")
       end
     end
     return
@@ -360,7 +360,7 @@ function F.Landed()
   local closedByUs = trip.closedByUs
   if ns.IsOpen() then closedByUs = ns.PutAway() or closedByUs end
   stopTrip()
-  if closedByUs then P("Landed. Azeroth Survivors is saved and paused: type /azs to continue.") end
+  if closedByUs then P("Landed. Scourge Survivors is saved and paused: type /azs to continue.") end
 end
 
 ---------------------------------------------------------------------------
