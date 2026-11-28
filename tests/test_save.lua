@@ -2,7 +2,7 @@
 -- Usage: lua5.1 tests/test_save.lua
 local ROOT = (arg[0]:match("^(.*)/tests/") or ".") .. "/AzerothSurvivors/"
 local ns = {}
-for _, f in ipairs({ "Content.lua", "ContentDK.lua", "Sim.lua" }) do assert(loadfile(ROOT .. f))("AzerothSurvivors", ns) end
+for _, f in ipairs({ "Content.lua", "ContentDK.lua", "ContentLegend.lua", "Sim.lua" }) do assert(loadfile(ROOT .. f))("AzerothSurvivors", ns) end
 local Sim, C = ns.Sim, ns.Content
 
 local function plain(v, seen, path)
@@ -18,7 +18,7 @@ local function plain(v, seen, path)
 end
 
 local checks = 0
-for _, cls in ipairs(C.CLASS_ORDER) do
+for ci, cls in ipairs(C.CLASS_ORDER) do
   math.randomseed(3)
   local meta = { might = 7, armor = 1, maxhp = 3, recovery = 1, swift = 1, greed = 2, growth = 1, reroll = 2, skip = 1,
     cooldown = 2, area = 3, magnet = 1, luck = 2, banish = 2, revival = 1, amount = 1 }
@@ -56,9 +56,16 @@ for _, cls in ipairs(C.CLASS_ORDER) do
   S.lbPicks, S.lbAmtAt = 9, 5
   S.banished.might, S.banishes, S.revives, S.revived = true, 1, 0, 1
   if cls == "rogue" then S.won10, S.endless, S.banked, S.nextBoss, S.bossN = true, true, 77, 900, 1 end
+  -- 0.7 state: two legendaries (all eight across the classes), a part-charged ultimate, the dash cooldown, a shield,
+  -- a boss chest on the ground; the druid saves while its ultimate runs
+  local l1, l2 = C.LEGENDS[(ci * 2 - 2) % #C.LEGENDS + 1].id, C.LEGENDS[(ci * 2 - 1) % #C.LEGENDS + 1].id
+  assert(Sim.AddLegend(S, l1) and Sim.AddLegend(S, l2), cls .. " legendaries")
+  S.ult, S.dashCd, S.shield, S.ultN, S.ultFirst = 42.5, 1.25, 3.5, 2, 77
+  if cls == "druid" then S.ultT = 2.5 end
+  local bc = Sim.DropItem(S, "chest", S.p.x - 300, S.p.y, 3); bc.boss = true
 
   local d = Sim.Serialize(S)
-  assert(d.v == 3, "save version 3")
+  assert(d.v == 4, "save version 4")
   plain(d, {}, "save")
   local S2 = assert(Sim.Deserialize(d, { viewR = 600 }))
   local function same(a, b, what) assert(math.abs(a - b) < 1e-6, cls .. " " .. what .. ": " .. tostring(a) .. " ~= " .. tostring(b)); checks = checks + 1 end
@@ -77,6 +84,13 @@ for _, cls in ipairs(C.CLASS_ORDER) do
   same(S2.luck, S.luck, "luck"); same(S2.eliteEvery, S.eliteEvery, "eliteEvery"); same(S2.nextBoss, S.nextBoss, "nextBoss")
   same(S2.bossN, S.bossN, "bossN"); same(S2.spawnMul, S.spawnMul, "spawnMul"); same(S2.eSpeedMul, S.eSpeedMul, "eSpeedMul")
   for k, v in pairs(S.limit) do same(S2.limit[k] or 0, v, "limit." .. k) end
+  -- v4 (0.7)
+  assert(#S2.legends == 2 and S2.legends[1] == S.legends[1] and S2.legends[2] == S.legends[2] and S2.legend[l1] and S2.legend[l2], cls .. " legendaries")
+  same(S2.ult, S.ult, "ult"); same(S2.dashCd, S.dashCd, "dashCd"); same(S2.shield, S.shield, "shield"); same(S2.ultN, S.ultN, "ultN")
+  same(S2.ultT, S.ultT, "ultT"); same(S2.ultFirst, S.ultFirst, "ultFirst")
+  local boss2 = false
+  for i = 1, S2.nI do if S2.items[i].kind == "chest" and S2.items[i].boss then boss2 = true end end
+  assert(boss2, cls .. " the boss chest flag survives")
   for k in pairs(S.banished) do assert(S2.banished[k], cls .. " banished " .. k) end
   assert(S2.won10 == S.won10 and S2.endless == S.endless and S2.banked == S.banked, cls .. " Endless state")
   for _, w in ipairs(S.wlist) do same(Sim.Count(S2, S2.weapons[w.id]), Sim.Count(S, w), "count " .. w.id) end
@@ -138,7 +152,7 @@ do
   local S2 = assert(Sim.Deserialize(d, { viewR = 600 }), "v1 save should load")
   assert(S2.gold == 0 and S2.rerolls == 0 and next(S2.meta) == nil, "v1 defaults")
   for _ = 1, 60 do Sim.Step(S2, 1 / 60, 1, 0) end
-  assert(not Sim.Deserialize({ v = 4, class = "paladin" }), "future versions are refused")
+  assert(not Sim.Deserialize({ v = 5, class = "paladin" }), "future versions are refused")
   print("v1 save ok")
   -- a version 2 save (0.5.x) loads with the 0.6 state at its defaults
   local d2 = Sim.Serialize(S2)
@@ -165,6 +179,16 @@ do
   for _ = 1, 120 do Sim.Step(V2, 1 / 60, 0, 0) end
   assert(V2.t > C.RUN_SECONDS + 1 and V2.state == "play", "Endless plays past 10:00")
   print("victory save ok")
+  -- a version 3 save (0.6.x) loads with no charge, no legendaries, the dash ready
+  local d3 = Sim.Serialize(S4)
+  d3.v = 3
+  for _, k in ipairs({ "dashCd", "ult", "ultT", "ultN", "ultFirst", "ultR", "legends", "legendOffer", "shield", "sulfT" }) do d3[k] = nil end
+  for _, it in ipairs(d3.items) do it[5] = nil end
+  local S5 = assert(Sim.Deserialize(d3, { viewR = 600 }), "v3 save should load")
+  assert(S5.ult == 0 and S5.ultT == 0 and #S5.legends == 0 and S5.dashCd == 0 and S5.shield == 0 and not S5.legendOffer, "v3 defaults")
+  for _ = 1, 60 do Sim.Step(S5, 1 / 60, 0, 0) end
+  assert(S5.ult > 0, "the charge grows after loading a v3 save")
+  print("v3 save ok")
   -- saved on the chest screen: reopens on the chest screen with the same upgrades pending
   Sim.DropItem(S2, "chest", S2.p.x, S2.p.y, 3)
   Sim.Step(S2, 1 / 60, 0, 0)
@@ -173,5 +197,15 @@ do
   assert(S3.state == "chest" and S3.chestN == 3, "chest state should survive a save")
   assert(#Sim.OpenChest(S3) == 3 and Sim.CloseChest(S3), "chest opens after load")
   print("chest save ok")
+  -- saved on the chest screen with a legendary offered: the offer comes back and can be taken
+  S3.t = 300
+  local bc = Sim.DropItem(S3, "chest", S3.p.x, S3.p.y, 2); bc.boss = true
+  Sim.Step(S3, 1 / 60, 0, 0)
+  assert(S3.state == "chest" and S3.legendOffer, "boss chest offers a legendary")
+  local S6 = assert(Sim.Deserialize(Sim.Serialize(S3), { viewR = 600 }))
+  assert(S6.state == "chest" and S6.legendOffer == S3.legendOffer and S6.chestN == S3.chestN, "the offer survives a save")
+  local got = Sim.TakeLegend(S6)
+  assert(got and got[1].kind == "legend" and S6.legend[S3.legendOffer] and S6.chestN == 0 and Sim.CloseChest(S6), "take after load")
+  print("legendary offer save ok")
 end
 print("checks " .. checks)

@@ -67,6 +67,8 @@ local pools = {}
 local playerTex, playerHp, groundTex, flashTex
 local orbTex, auraTex, petTex = {}, {}, {} -- per weapon id
 local bgTex, bombFlash
+local dashBar, shieldBar, ultTex, infTex, heroArt -- 0.7: dash cooldown, Val'anyr shield, running ultimate, Infernal
+local ghoulTex = {} -- Frostmourne's ghouls
 local sprites = {} -- fading fx sprites (slashes, falling stars, shields)
 local lines, rings, numbers = {}, {}, {}
 local gridLines = {}
@@ -180,6 +182,28 @@ function R.Init(parent, w, h)
   local hb = playerHp:CreateTexture(nil, "BACKGROUND")
   hb:SetAllPoints()
   hb:SetColorTexture(0, 0, 0, 0.7)
+  -- 0.7: the dash recharging (a thin blue bar under the health bar) and Val'anyr's shield (gold, above it)
+  dashBar = CreateFrame("StatusBar", nil, world)
+  dashBar:SetSize(40, 3)
+  dashBar:SetPoint("TOP", playerHp, "BOTTOM", 0, -1)
+  dashBar:SetStatusBarTexture(WHITE)
+  dashBar:SetStatusBarColor(0.45, 0.75, 1)
+  dashBar:SetMinMaxValues(0, 1)
+  local db = dashBar:CreateTexture(nil, "BACKGROUND")
+  db:SetAllPoints()
+  db:SetColorTexture(0, 0, 0, 0.7)
+  dashBar:Hide()
+  R.dashBar = dashBar
+  shieldBar = CreateFrame("StatusBar", nil, world)
+  shieldBar:SetSize(40, 2)
+  shieldBar:SetPoint("BOTTOM", playerHp, "TOP", 0, 1)
+  shieldBar:SetStatusBarTexture(WHITE)
+  shieldBar:SetStatusBarColor(1, 0.9, 0.5)
+  shieldBar:Hide()
+  ultTex = world:CreateTexture(nil, "BORDER", nil, 1)
+  ultTex:SetTexture(CIRCLE)
+  ultTex:SetBlendMode("ADD")
+  ultTex:Hide()
 
   fxLayer = CreateFrame("Frame", nil, world)
   fxLayer:SetAllPoints()
@@ -244,6 +268,7 @@ local function zonePool(d)
 end
 
 function R.SetClass(cdef)
+  heroArt = cdef.hero
   playerTex:SetTexCoord(0, 1, 0, 1)
   if not art(playerTex, cdef.hero) then playerTex:SetTexture(cdef.icon) end
 end
@@ -391,6 +416,38 @@ function R.Fx(S, kind, a, b, c, d, e)
     local p = S.p
     ring(p.x, p.y, 120, a.def.color, 0.6)
     ring(p.x, p.y, 70, { 1, 1, 1 }, 0.4)
+  -- 0.7
+  elseif kind == "dash" then -- x, y, dx, dy: afterimages along the path
+    local L = C.DASH.dist
+    for k = 0, 2 do
+      local f = k / 3
+      fxSprite(heroArt or "slash", { 0.55, 0.75, 1 }, a + c * L * f, b + d * L * f, a + c * L * f, b + d * L * f, 46, 0, 0.18 + k * 0.06, 1)
+    end
+    line(a, b, a + c * L, b + d * L, { 0.55, 0.8, 1 }, 3, 0.2)
+  elseif kind == "ult" then -- ult def
+    ns.UI.Banner(a.name .. "!", a.color[1], a.color[2], a.color[3])
+    ring(S.p.x, S.p.y, 140, a.color, 0.6)
+  elseif kind == "ultnova" then -- x, y, r, ult def
+    ring(a, b, c, d.color, 0.55)
+    ring(a, b, c * 0.6, { 1, 1, 1 }, 0.4)
+    bombFlash.a = 0.25
+  elseif kind == "infernal" then -- x, y, r, ult def: the crash
+    fxSprite("fireball", d.color, a + 60, b + 340, a, b, 70, 0, 0.25, 0.2)
+    ring(a, b, c, d.color, 0.6)
+    bombFlash.a = 0.2
+  elseif kind == "smash" or kind == "winter" then -- x, y, r, ult def
+    ring(a, b, c, d.color, kind == "winter" and 0.45 or 0.3)
+  elseif kind == "lightning" then -- pts, n
+    for i = 1, b - 2, 2 do line(a[i], a[i + 1], a[i + 2], a[i + 3], { 0.55, 0.8, 1 }, 2, 0.22) end
+  elseif kind == "ghoul" then -- x, y
+    ring(a, b, 26, { 0.55, 0.85, 1 }, 0.35)
+  elseif kind == "legend" then -- id
+    local l = C.LEGEND_BY_ID[a]
+    if l then ns.UI.Banner(l.short .. "!", 1, 0.5, 0) end
+    ring(S.p.x, S.p.y, 110, { 1, 0.5, 0 }, 0.6)
+  elseif kind == "ultReady" then
+    local u = S.cdef.ult
+    if u then ns.UI.Banner(u.name .. " is ready: press E", 1, 0.82, 0) end
   end
 end
 
@@ -447,6 +504,9 @@ function R.Clear()
   for _, list in pairs(orbTex) do for i = 1, #list do list[i]:Hide() end end
   for _, t in pairs(auraTex) do t:Hide() end
   for _, list in pairs(petTex) do for i = 1, #list do list[i]:Hide() end end
+  for i = 1, #ghoulTex do ghoulTex[i]:Hide() end
+  if infTex then infTex:Hide() end
+  ultTex:Hide(); dashBar:Hide(); shieldBar:Hide()
   bombFlash.a = 0
   bombFlash:SetAlpha(0)
   for i = 1, #sprites do sprites[i].on = false; sprites[i]:Hide() end
@@ -473,6 +533,82 @@ end
 local function place(t, sx, sy)
   t:SetPoint("CENTER", world, "BOTTOMLEFT", sx, sy)
 end
+
+---------------------------------------------------------------------------
+-- 0.7: dash bar, shield, the running ultimate's aura, the Infernal and Frostmourne's ghouls
+---------------------------------------------------------------------------
+local function minion(t, key, alt, tint, icon)
+  if art(t, key) then return end
+  if alt and art(t, alt) then t:SetVertexColor(tint[1], tint[2], tint[3]) return end
+  t:SetTexture(icon); t:SetTexCoord(0.08, 0.92, 0.08, 0.92); t.icon = true
+end
+
+function R.DrawGameplay(S, ox, oy, elapsed)
+  local p = S.p
+  local cd = S.dashCd or 0
+  if cd > 0 then
+    local full = C.DASH.cd * (S.legend and S.legend.warglaives and C.LEGEND_BY_ID.warglaives.dashCd or 1)
+    dashBar:SetValue(1 - min(1, cd / full))
+    dashBar:Show()
+  else
+    dashBar:Hide()
+  end
+  if (S.shield or 0) > 0.5 then
+    shieldBar:SetMinMaxValues(0, p.maxhp * C.LEGEND_BY_ID.valanyr.cap)
+    shieldBar:SetValue(S.shield)
+    shieldBar:Show()
+  else
+    shieldBar:Hide()
+  end
+  local u = S.cdef and S.cdef.ult
+  if u and (S.ultT or 0) > 0 then
+    local r = u.kind == "winter" and (S.ultR or u.radius) * p.area or 46
+    ultTex:SetVertexColor(u.color[1], u.color[2], u.color[3])
+    ultTex:SetSize(r * 2, r * 2)
+    ultTex:SetAlpha((u.kind == "winter" and 0.22 or 0.3) + 0.08 * sin(now * 6))
+    place(ultTex, W / 2, H / 2)
+    ultTex:Show()
+  else
+    ultTex:Hide()
+  end
+  local inf = S.infernal
+  if inf and u then
+    if not infTex then
+      infTex = world:CreateTexture(nil, "ARTWORK", nil, 4)
+      minion(infTex, "infernal", "brute", { 0.55, 1, 0.35 }, u.icon)
+      infTex.at = 0
+    end
+    local sz = u.size or 64
+    if ns.db.anim then
+      infTex.at = infTex.at + elapsed * (inf.moving and 6 or 2)
+      infTex:SetSize(sz * (1 + 0.05 * sin(infTex.at * 2)), sz * (1 - 0.05 * sin(infTex.at * 2)))
+    else
+      infTex:SetSize(sz, sz)
+    end
+    if not infTex.icon then if inf.face < 0 then infTex:SetTexCoord(1, 0, 0, 1) else infTex:SetTexCoord(0, 1, 0, 1) end end
+    place(infTex, inf.x + ox, inf.y + oy)
+    infTex:Show()
+  elseif infTex then
+    infTex:Hide()
+  end
+  local G = S.ghouls or {}
+  for k = 1, #G do
+    local g = G[k]
+    local t = ghoulTex[k]
+    if not t then
+      t = world:CreateTexture(nil, "ARTWORK", nil, 4)
+      minion(t, "dk_ghoul", "ghoul", { 0.6, 0.85, 1 }, C.LEGEND_BY_ID.frostmourne.icon)
+      t:SetSize(40, 40)
+      ghoulTex[k] = t
+    end
+    if not t.icon then if g.face < 0 then t:SetTexCoord(1, 0, 0, 1) else t:SetTexCoord(0, 1, 0, 1) end end
+    t:SetAlpha(min(1, g.t * 2))
+    place(t, g.x + ox, g.y + oy + (g.moving and abs(sin(now * 9 + k)) * 3 or 0))
+    t:Show()
+  end
+  for k = #G + 1, #ghoulTex do ghoulTex[k]:Hide() end
+end
+
 
 local drawN = 0
 function R.Draw(S, elapsed)
@@ -755,6 +891,7 @@ function R.Draw(S, elapsed)
   playerTex:SetAlpha(p.iframes > 0 and (floor(now * 20) % 2 == 0 and 0.4 or 1) or 1)
   playerHp:SetMinMaxValues(0, p.maxhp)
   playerHp:SetValue(p.hp)
+  R.DrawGameplay(S, ox, oy, elapsed)
 
   -- fx
   for i = 1, #sprites do

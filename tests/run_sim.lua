@@ -3,7 +3,7 @@
 -- Prints survival, level, kills, and per-step timing so balance and speed can be checked offline.
 local ROOT = (arg[0]:match("^(.*)/tests/") or ".") .. "/AzerothSurvivors/"
 local ns = {}
-for _, f in ipairs({ "Content.lua", "ContentDK.lua", "Sim.lua" }) do assert(loadfile(ROOT .. f))("AzerothSurvivors", ns) end
+for _, f in ipairs({ "Content.lua", "ContentDK.lua", "ContentLegend.lua", "Sim.lua" }) do assert(loadfile(ROOT .. f))("AzerothSurvivors", ns) end
 local Sim, C = ns.Sim, ns.Content
 
 local seed = tonumber(arg[1]) or 1
@@ -11,6 +11,10 @@ local mode = arg[2] or "play"
 local cap = tonumber(arg[3]) or 500
 local class = os.getenv("CLASS") or "paladin"
 if os.getenv("VACUUM") then C.PLAYER.magnet = 3000 end
+-- balance probes: DASH_CD=s DASH_INV=s override the dash
+C.DASH.cd = tonumber(os.getenv("DASH_CD") or "") or C.DASH.cd
+C.DASH.inv = tonumber(os.getenv("DASH_INV") or "") or C.DASH.inv
+C.DASH.dist = tonumber(os.getenv("DASH_DIST") or "") or C.DASH.dist
 math.randomseed(seed)
 
 local KEEP = (class == "paladin" or class == "rogue" or class == "deathknight") and 75 or 130 -- melee classes fight up close
@@ -77,15 +81,44 @@ local function bot()
   return ax * 2500 + gx + math.cos(t) * 0.2, ay * 900 + gy + math.sin(t) * 0.2
 end
 
+-- 0.7: dash away when something is touching (NODASH=1 turns it off), the ultimate as soon as it is charged
+-- (NOULT=1 turns it off), take every legendary offered (NOLEGEND=1 leaves them)
+local noDash, noUlt, noLegend = os.getenv("NODASH"), os.getenv("NOULT"), os.getenv("NOLEGEND")
+local dashes = 0
+local forceLegend, forceAt, forced = os.getenv("LEGEND"), tonumber(os.getenv("LEGEND_AT") or "240"), false
+local function adjacent()
+  local p = S.p
+  for i = 1, S.nE do
+    local e = S.enemies[i]
+    if not e.dead and e.def.dmg > 0 then
+      local dx, dy = e.x - p.x, e.y - p.y
+      local rr = e.r + p.r + 10
+      if dx * dx + dy * dy < rr * rr then return true end
+    end
+  end
+  return false
+end
+
 local limit = mode == "stress" and 60 or (endless and tonumber(os.getenv("ENDLESS_MAX") or "3600") or C.RUN_SECONDS + 5)
 while S.t < limit and S.state ~= "dead" and S.state ~= "won" do
   if S.state == "chest" then
+    if S.legendOffer and not noLegend then Sim.TakeLegend(S) end
     Sim.OpenChest(S)
     Sim.CloseChest(S)
   elseif S.state == "levelup" then
     Sim.Choose(S, math.random(#S.choices))
   else
     local ix, iy = bot()
+    if forceLegend and S.t >= forceAt and not forced then -- LEGEND=a,b [LEGEND_AT=s]: grant them (balance probes)
+      forced = true
+      for id in forceLegend:gmatch("[%w_]+") do Sim.AddLegend(S, id) end
+    end
+    if not noUlt and Sim.UltReady(S) then Sim.Ult(S) end
+    if not noDash and S.dashCd <= 0 and adjacent() then
+      local l = math.sqrt(ix * ix + iy * iy)
+      if l > 0 then S.p.fx, S.p.fy = ix / l, iy / l end -- dash where the bot is heading
+      if Sim.Dash(S) then dashes = dashes + 1 end
+    end
     local t0 = clock()
     Sim.Step(S, dt, ix, iy)
     local el = (clock() - t0) * 1000
@@ -116,5 +149,7 @@ local dl = {}
 for i, e in ipairs(dmg) do dl[i] = string.format("%s %.0f%%", e[1], e[2] * 100 / math.max(1, S.dmgDone)) end
 print(string.format("  gold %d  chests %d  evolved %d  damage: %s", S.gold, S.chests or 0, S.nEvolved, table.concat(dl, " ")))
 print(string.format("  zone %s", tostring(S.zone)))
+print(string.format("  ults %d first %s  dashes %d", S.ultN or 0, S.ultFirst and string.format("%d", S.ultFirst) or "-", dashes))
+print("  legends: " .. table.concat(S.legends or {}, " "))
 print("  weapons: " .. table.concat(weapons, " ") .. "   passives: " .. table.concat(passives, " "))
 print(string.format("  step ms: avg %.3f worst %.3f  (%s, lua mem %.0f KB)", total / steps, worst, _VERSION, collectgarbage("count")))

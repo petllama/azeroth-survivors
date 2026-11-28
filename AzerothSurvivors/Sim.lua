@@ -49,6 +49,20 @@ local function recipeOf(into)
 end
 Sim.RecipeOf = recipeOf
 
+-- A heal (not regeneration): returns the health actually restored. Val'anyr turns every heal into a shield too,
+-- up to its cap.
+local function healP(S, amt)
+  local p = S.p
+  if amt <= 0 then return 0 end
+  local h = math.max(0, math.min(p.maxhp - p.hp, amt))
+  p.hp = p.hp + h
+  if S.legend and S.legend.valanyr then
+    S.shield = math.min(p.maxhp * C.LEGEND_BY_ID.valanyr.cap, (S.shield or 0) + amt)
+  end
+  return h
+end
+Sim.Heal = healP
+
 ---------------------------------------------------------------------------
 -- setup
 -- opts: class, viewR, hooks, cap, stress, invuln, weapon,
@@ -94,7 +108,17 @@ function Sim.New(opts)
     pendingLevels = 0, choices = nil,
     grid = {}, gridUsed = {}, nUsed = 0, nBuckets = 0, q = {}, q2 = {}, targets = {},
     nextId = 0, castId = 0,
+    -- 0.7: dash (Space), ultimate (E), legendaries
+    dashCd = 0, dashT = 0, dashInv = 0, dashX = 1, dashY = 0, dashN = 0,
+    ult = 0, ultT = 0, ultN = 0, ultKills = 0, ultAcc = 0, ultImm = 0, ultR = 0,
+    legends = {}, legend = {}, shield = 0, ashTok = 0, tfTok = 0, sulfT = 0, ghouls = {}, q3 = {},
   }
+  -- the class's own skills and their evolutions (Rapid Fire speeds up only these)
+  S.ownSkill = {}
+  for _, id in ipairs(cd.kit) do
+    S.ownSkill[id] = true
+    for _, r in ipairs(C.EVOLUTIONS) do if r.weapon == id then S.ownSkill[r.into] = true end end
+  end
   -- meta shop ranks
   local p = S.p
   p.might = p.might + 0.05 * (meta.might or 0)
@@ -202,7 +226,10 @@ function Sim.Count(S, w)
   local t = w.def.type
   local n = w.count or 0
   if C.COUNT_TYPES[t] then n = n + (S.amount or 0) end
-  if C.LIMIT_AMOUNT_TYPES[t] then n = n + (S.limit and S.limit.amount or 0) end
+  if C.LIMIT_AMOUNT_TYPES[t] then
+    n = n + (S.limit and S.limit.amount or 0)
+    if S.legend and S.legend.thoridal then n = n + C.LEGEND_BY_ID.thoridal.amount end
+  end
   return n
 end
 local wcount = Sim.Count
@@ -218,6 +245,35 @@ function Sim.AddLimit(S, id)
   elseif id == "area" then p.area = math.min(C.AREA_CAP, p.area + 0.05)
   elseif id == "speed" then p.speed = p.speed + S.cdef.speed * 0.04
   elseif id == "magnet" then p.magnet = p.magnet + P.magnet * 0.05 end
+end
+
+-- a legendary joins the run (C.LEGENDS). Stat parts are plain adds (or a floored multiply for cooldowns), so the
+-- order they are applied in does not matter when a save rebuilds them.
+function Sim.AddLegend(S, id)
+  local l = C.LEGEND_BY_ID[id]
+  if not l or S.legend[id] or #S.legends >= C.LEGEND_SLOTS then return false end
+  local p = S.p
+  S.legend[id] = true
+  S.legends[#S.legends + 1] = id
+  if l.might then p.might = p.might + l.might end
+  if l.area then p.area = math.min(C.AREA_CAP, p.area + l.area) end
+  if l.haste then p.haste = math.max(C.LIMIT_HASTE_FLOOR, p.haste * l.haste) end
+  if l.hpCut then
+    p.maxhp = p.maxhp - floor(S.cdef.hp * l.hpCut + 0.5)
+    p.hp = math.min(p.hp, p.maxhp)
+  end
+  if id == "warglaives" and S.dashCd > C.DASH.cd * l.dashCd then S.dashCd = C.DASH.cd * l.dashCd end
+  S.picks = (S.picks or 0) + 1
+  return true
+end
+
+-- a legendary not held yet, or nil (none left / no free slot)
+function Sim.RollLegend(S)
+  if #S.legends >= C.LEGEND_SLOTS then return nil end
+  local free = {}
+  for _, l in ipairs(C.LEGENDS) do if not S.legend[l.id] then free[#free + 1] = l.id end end
+  if #free == 0 then return nil end
+  return free[random(#free)]
 end
 
 -- Limit Break cards that may be offered now
@@ -329,6 +385,10 @@ function Sim.ChoiceText(c)
     return "Limit Break: " .. l.name, l.text .. ".  Now " .. C.LimitLabel(c.id, (c.level or 1) - 1) .. ", then " .. C.LimitLabel(c.id, c.level or 1) .. ".", l.icon
   end
   if c.kind == "gold" then return c.amount .. " gold", "A pile of gold for the shop.", "Interface\\Icons\\INV_Misc_Coin_01" end
+  if c.kind == "legend" then
+    local l = C.LEGEND_BY_ID[c.id]
+    return l.name, "Legendary! " .. C.LegendText(l), l.icon
+  end
   if c.kind == "evolve" then
     local d, from = C.WEAPONS[c.id], C.WEAPONS[c.from]
     return d.name, "Evolution! " .. (from and from.name or "?") .. " becomes " .. d.name .. ". " .. d.desc, d.icon
@@ -343,7 +403,7 @@ function Sim.ChoiceText(c)
 end
 
 local function apply(S, c)
-  if c.kind == "heal" then S.p.hp = min(S.p.maxhp, S.p.hp + 40 * S.ascR.healMul)
+  if c.kind == "heal" then healP(S, 40 * S.ascR.healMul)
   elseif c.kind == "limit" then
     Sim.AddLimit(S, c.id)
     S.lbPicks = S.lbPicks + 1
@@ -432,12 +492,31 @@ end
 
 function Sim.OpenChest(S)
   if S.state ~= "chest" or S.chestN <= 0 then return nil end
+  S.legendOffer = nil -- opening the chest the plain way leaves an offered legendary
   local list = {}
   for i = 1, S.chestN do list[i] = chestReward(S) end
   S.chestN = 0
   S.chestRewards = list
   S.chests = (S.chests or 0) + 1
   return list
+end
+
+-- the chest screen's legendary offer: Take (instead of the chest's upgrades) or Leave (the upgrades)
+function Sim.TakeLegend(S)
+  local id = S.legendOffer
+  if S.state ~= "chest" or not id or S.chestN <= 0 then return nil end
+  S.legendOffer = nil
+  if not Sim.AddLegend(S, id) then return Sim.OpenChest(S) end
+  S.chestN = 0
+  S.chests = (S.chests or 0) + 1
+  S.chestRewards = { { kind = "legend", id = id } }
+  S.hooks.fx(S, "legend", id)
+  return S.chestRewards
+end
+
+function Sim.LeaveLegend(S)
+  if S.state ~= "chest" or not S.legendOffer then return nil end
+  return Sim.OpenChest(S)
 end
 
 function Sim.CloseChest(S)
@@ -540,7 +619,7 @@ local function spawnEnemy(S, kind, x, y, force)
   e.enraged = nil
   e.slow, e.flash, e.kx, e.ky, e.orbT, e.lastProj, e.chainId = 0, 0, 0, 0, -1, 0, 0
   e.root, e.dot, e.dotT, e.pdps, e.pT, e.dotAcc = 0, 0, 0, 0, 0, 0
-  e.rootImm, e.zw, e.zt = 0, nil, -1
+  e.rootImm, e.zw, e.zt, e.dashHit, e.tfMark = 0, nil, -1, 0, nil
   e.dotSrc, e.pSrc = nil, nil
   e.dead, e.face, e.tex = false, 1, nil
   e.aiS, e.aiT, e.ux, e.uy, e.corr, e.corrGen, e.gone = 0, 0, 0, 0, nil, nil, false -- ai state, corruption, silent removal
@@ -603,14 +682,53 @@ local function dropItem(S, kind, x, y, value)
 end
 Sim.DropItem = dropItem
 
+-- Thunderfury: lightning from the struck enemy to the nearest others (own buffer: callers may be walking S.q/S.q2)
+local function thunderfury(S, e)
+  local l = C.LEGEND_BY_ID.thunderfury
+  local q = S.qTF
+  if not q then q = {}; S.qTF = q end
+  local n = query(S, e.x, e.y, l.range, q)
+  local prev = S.curSrc
+  S.curSrc = "thunderfury"
+  S.inProc = true
+  local pts, np = S.tfPts or {}, 2
+  S.tfPts = pts
+  pts[1], pts[2] = e.x, e.y
+  local dmg = l.dmg * Sim.HpScale(S.t)
+  for _ = 1, l.jumps do
+    local best, bd = nil, math.huge
+    for k = 1, n do
+      local o = q[k]
+      if o ~= e and not o.dead and o.tfMark ~= S.tfN then
+        local dx, dy = o.x - pts[np - 1], o.y - pts[np]
+        local d2 = dx * dx + dy * dy
+        if d2 < bd then best, bd = o, d2 end
+      end
+    end
+    if not best then break end
+    best.tfMark = S.tfN
+    np = np + 2
+    pts[np - 1], pts[np] = best.x, best.y
+    Sim.Slow(best, l.slow * (S.ccMul or 1))
+    Sim.Damage(S, best, dmg)
+  end
+  S.inProc = false
+  S.curSrc = prev
+  if np > 2 then S.hooks.fx(S, "lightning", pts, np) end
+end
+
 -- dot/dotDur: apply (refresh) a burn; S.poison adds poison to every direct hit. isDot = tick, no crit/knock.
 local function damage(S, e, amt, kx, ky, dot, dotDur, isDot)
   if e.dead then return end
   local p = S.p
   amt = amt * p.might
   local crit = false
+  local u = S.ultT > 0 and S.cdef.ult or nil
+  local bonus = 0 -- the share of this hit that the running ultimate added (credited to it on the results screen)
+  if u and u.dmgMul then amt = amt * (1 + u.dmgMul); bonus = u.dmgMul / (1 + u.dmgMul) end
   if not isDot then
-    if random() < p.crit then amt = amt * 2; crit = true end
+    if random() < p.crit then amt = amt * 2; crit = true
+    elseif u and u.allCrit then amt = amt * 2; crit = true; bonus = 0.5 end
     if dot and dot * dotDur > e.dot * e.dotT then e.dot, e.dotT, e.dotSrc = dot, dotDur, S.curSrc end
     local pw = S.poison
     if pw then
@@ -622,6 +740,10 @@ local function damage(S, e, amt, kx, ky, dot, dotDur, isDot)
   e.flash = 0.12
   S.dmgDone = S.dmgDone + dealt
   local src = S.curSrc or "other"
+  if bonus > 0 then
+    S.dmgBy[u.id] = (S.dmgBy[u.id] or 0) + dealt * bonus
+    dealt = dealt * (1 - bonus)
+  end
   S.dmgBy[src] = (S.dmgBy[src] or 0) + dealt
   if kx and not e.def.boss then
     local k = e.def.elite and 0.3 or 1
@@ -631,10 +753,14 @@ local function damage(S, e, amt, kx, ky, dot, dotDur, isDot)
   if e.hp <= 0 then
     e.dead = true
     S.kills = S.kills + 1
+    S.ultKills = S.ultKills + 1
     local d = e.def
     dropGem(S, e.x, e.y, d.xp)
     if d.drop then dropItem(S, d.drop, e.x, e.y) end
-    if d.chest then dropItem(S, "chest", e.x + 14, e.y, d.chest) end
+    if d.chest then
+      local it = dropItem(S, "chest", e.x + 14, e.y, d.chest)
+      if d.boss then it.boss = true end -- the Frost Lich's chest always offers a legendary (free slot)
+    end
     if d.coins then
       for k = 1, d.coins do
         local a = k * TAU / d.coins
@@ -644,12 +770,30 @@ local function damage(S, e, amt, kx, ky, dot, dotDur, isDot)
       dropItem(S, "coin", e.x, e.y, 1)
     end
     if e == S.boss then S.boss = nil; S.bossKilled = true; S.bossKilledAt = S.bossKilledAt or S.t; S.bossKills = (S.bossKills or 0) + 1 end
+    local L = S.legend
+    if L.ashbringer and S.ashTok >= 1 then
+      S.ashTok = S.ashTok - 1
+      healP(S, C.LEGEND_BY_ID.ashbringer.heal)
+    end
+    if L.frostmourne and not d.stay then
+      local l = C.LEGEND_BY_ID.frostmourne
+      if #S.ghouls < l.max and random() < l.chance then
+        S.ghouls[#S.ghouls + 1] = { x = e.x, y = e.y, t = l.life, cd = 0.3, re = 0, face = 1, moving = false }
+        S.hooks.fx(S, "ghoul", e.x, e.y)
+      end
+    end
     S.hooks.kill(S, e)
   elseif e == S.boss and S.ascR.enrage and not e.enraged and e.hp < e.maxhp * 0.5 then
     -- Ascension 10: the Frost Lich enrages at half health
     e.enraged = true
     e.speed, e.dmg = e.speed * 1.5, e.dmg * 1.5
     S.hooks.fx(S, "enrage", e.x, e.y)
+  end
+  if not isDot and S.legend.thunderfury and not S.inProc and S.tfTok >= 1 and random() < C.LEGEND_BY_ID.thunderfury.chance then
+    S.tfTok = S.tfTok - 1
+    S.tfN = (S.tfN or 0) + 1
+    e.tfMark = S.tfN
+    thunderfury(S, e)
   end
 end
 Sim.Damage = damage
@@ -667,8 +811,15 @@ end
 
 local function hurtPlayer(S, e)
   local p = S.p
-  if p.iframes > 0 then return end
+  if p.iframes > 0 or S.dashInv > 0 then return end -- a dash passes through bodies and bolts
+  if e.def and S.ultImm > 0 then return end -- Shadow Dance: contact ignored at first
   local dmg = max(1, e.dmg - p.armor)
+  if S.shield > 0 then -- Val'anyr's shield soaks the hit first
+    local a = min(S.shield, dmg)
+    S.shield = S.shield - a
+    dmg = dmg - a
+    if dmg <= 0 then p.iframes = C.PLAYER.iframes; return end
+  end
   S.lastHit = e
   p.hp = p.hp - dmg
   if S.thorns and e.def then -- not on enemy projectiles
@@ -696,6 +847,7 @@ local function spawnProj(S, x, y, vx, vy, w)
   S.nextId = S.nextId + 1
   pr.id, pr.x, pr.y, pr.vx, pr.vy = S.nextId, x, y, vx, vy
   pr.dmg, pr.pierce, pr.life, pr.dead, pr.tex, pr.w, pr.src = w.dmg, w.pierce, w.life, false, nil, w, w.id
+  if S.legend.thoridal and C.LIMIT_AMOUNT_TYPES[w.def.type] then pr.pierce = pr.pierce + C.LEGEND_BY_ID.thoridal.pierce end
   S.nP = S.nP + 1
   S.projs[S.nP] = pr
 end
@@ -749,10 +901,21 @@ local function nearest(S, x, y, k, maxD)
   return nT
 end
 
+-- a skill's cooldown multiplier: the player's haste, shortened while Time Warp / Rapid Fire run
+local function haste(S, w)
+  local h = S.p.haste
+  if S.ultT > 0 then
+    local u = S.cdef.ult
+    if u.cdMul and (not u.ownSkills or S.ownSkill[w.id]) then h = h * u.cdMul end
+  end
+  return h
+end
+Sim.Haste = haste
+
 local function ready(S, w, dt)
   w.timer = w.timer - dt
   if w.timer > 0 then return false end
-  w.timer = (w.cd or w.tick) * S.p.haste
+  w.timer = (w.cd or w.tick) * haste(S, w)
   return true
 end
 
@@ -790,7 +953,7 @@ function W.melee(S, w, dt)
   local p, q, T = S.p, S.q, S.targets
   local R = w.range * p.area
   if nearest(S, p.x, p.y, 1, R + 40) == 0 then w.timer = 0.1; return end
-  w.timer = w.cd * p.haste
+  w.timer = w.cd * haste(S, w)
   local a = math.atan2(T[1].y - p.y, T[1].x - p.x)
   local fx, fy = cos(a), sin(a)
   local cosArc = 1 - 2 * min(w.arc, 1) -- arc 0.25 = 90 deg cone, 0.5 = half circle, 1 = full circle
@@ -861,8 +1024,7 @@ function W.nova(S, w, dt)
     damage(S, e, w.dmg)
   end
   if w.heal and n > 0 then
-    local h = min(n * w.heal, w.healCap)
-    p.hp = min(p.maxhp, p.hp + h)
+    local h = healP(S, min(n * w.heal, w.healCap))
     S.hooks.heal(S, h)
   end
   S.hooks.fx(S, "nova", p.x, p.y, R, w)
@@ -874,7 +1036,7 @@ function W.chain(S, w, dt)
   local p, q = S.p, S.q
   local n = query(S, p.x, p.y, w.range * 1.6 * p.area, q)
   if n == 0 then w.timer = 0.2; return end
-  w.timer = w.cd * S.p.haste
+  w.timer = w.cd * haste(S, w)
   S.castId = S.castId + 1
   local id = S.castId
   local cur = q[random(n)]
@@ -910,7 +1072,7 @@ function W.strike(S, w, dt)
   local p, q = S.p, S.q
   local n = query(S, p.x, p.y, S.viewR * 0.55, q) -- near enough that the crystals can be collected
   if n == 0 then w.timer = 0.2; return end
-  w.timer = w.cd * p.haste
+  w.timer = w.cd * haste(S, w)
   for _ = 1, wcount(S, w) do
     local e = q[random(n)]
     if w.delay > 0 then
@@ -1013,8 +1175,7 @@ function HIT.chill(S, pr, e)
 end
 -- heals the player per enemy hit (Death Coil); w.heal per hit, like Drain Life's per-tick heal
 function HIT.heal(S, pr, e)
-  local p = S.p
-  if p.hp < p.maxhp then p.hp = min(p.maxhp, p.hp + (pr.w.heal or 0)) end
+  healP(S, pr.w.heal or 0)
 end
 function HIT.explode(S, pr, e)
   local w, q = pr.w, S.q
@@ -1093,7 +1254,7 @@ function W.zone(S, w, dt)
     placed = true
     addZone(S, w, x + (random() - 0.5) * R * 0.5, y + (random() - 0.5) * R * 0.5, R)
   end
-  w.timer = placed and w.cd * S.p.haste or 0.3
+  w.timer = placed and w.cd * haste(S, w) or 0.3
 end
 
 -- a curse (damage over time) that jumps to nearby enemies when its victim dies (Corruption)
@@ -1103,7 +1264,7 @@ function W.dot(S, w, dt)
   local p, q = S.p, S.q
   local n = query(S, p.x, p.y, S.viewR * 0.55, q)
   if n == 0 then w.timer = 0.2; return end
-  w.timer = w.cd * p.haste
+  w.timer = w.cd * haste(S, w)
   S.curSrc = w.id
   for _ = 1, wcount(S, w) do
     local e = q[random(n)]
@@ -1128,7 +1289,7 @@ function W.beam(S, w, dt)
     S.hooks.fx(S, "drain", p.x, p.y, e.x, e.y, w)
     damage(S, e, w.dmg)
   end
-  if p.hp < p.maxhp then p.hp = min(p.maxhp, p.hp + w.heal * n) end
+  healP(S, w.heal * n)
 end
 
 -- mines dropped near you; armed after 0.5 s, they explode when an enemy steps close (Explosive Trap)
@@ -1185,7 +1346,7 @@ function W.pet(S, w, dt)
         local d = sqrt(dx * dx + dy * dy) + 0.01
         if d < t.r + 14 then
           if pet.cd <= 0 then
-            pet.cd = w.cd * p.haste
+            pet.cd = w.cd * haste(S, w)
             damage(S, t, w.dmg, dx / d * w.knock, dy / d * w.knock)
             S.hooks.fx(S, "bite", t.x, t.y, 0, w)
           end
@@ -1202,7 +1363,7 @@ function W.pet(S, w, dt)
       if pet.cd <= 0 then
         local T = S.targets
         if nearest(S, pet.x, pet.y, 1, w.range) > 0 then
-          pet.cd = w.cd * p.haste
+          pet.cd = w.cd * haste(S, w)
           local e = T[1]
           local a2 = atan2(e.y - pet.y, e.x - pet.x)
           spawnProj(S, pet.x, pet.y, cos(a2) * w.speed, sin(a2) * w.speed, w)
@@ -1224,6 +1385,268 @@ function W.pet(S, w, dt)
         if abs(dx) > 2 then pet.face = dx < 0 and -1 or 1 end
       end
     end
+  end
+end
+
+---------------------------------------------------------------------------
+-- 0.7: dash (Space), class ultimates (E), legendaries
+---------------------------------------------------------------------------
+-- Space in play: a burst along the facing (= last movement) direction; contact and bolts can't hurt meanwhile
+function Sim.Dash(S)
+  if S.state ~= "play" or S.dashCd > 0 or S.dashT > 0 then return false end
+  local p, D = S.p, C.DASH
+  local fx, fy = p.fx, p.fy
+  local d = sqrt(fx * fx + fy * fy)
+  if d < 0.01 then fx, fy, d = 1, 0, 1 end
+  S.dashX, S.dashY = fx / d, fy / d
+  S.dashT, S.dashInv = D.time, D.inv
+  S.dashCd = D.cd * (S.legend.warglaives and C.LEGEND_BY_ID.warglaives.dashCd or 1)
+  S.dashN = S.dashN + 1
+  S.hooks.fx(S, "dash", p.x, p.y, S.dashX, S.dashY)
+  return true
+end
+
+function Sim.UltReady(S) return S.ult >= C.ULT.max and S.ultT <= 0 end
+
+-- root what may be rooted (0.6.1 rules: elites half, bosses only slowed, 2.5 s immunity after a root)
+local function rootOrSlow(S, e, dur)
+  dur = dur * (S.ccMul or 1)
+  if not e.def.boss and S.t >= (e.rootImm or 0) then
+    local r = e.def.elite and dur * 0.5 or dur
+    e.root, e.rootImm = max(e.root, r), S.t + r + 2.5
+  else
+    Sim.Slow(e, dur)
+  end
+end
+
+-- E in play: fire the class ultimate when charged
+function Sim.Ult(S)
+  if S.state ~= "play" or not Sim.UltReady(S) then return false end
+  local u, p, q = S.cdef.ult, S.p, S.q3
+  if not u then return false end
+  S.ult, S.ultT, S.ultAcc = 0, u.dur, 0
+  S.ultN = S.ultN + 1
+  S.ultFirst = S.ultFirst or S.t
+  local prev = S.curSrc
+  S.curSrc = u.id
+  local hs = Sim.HpScale(S.t)
+  if u.kind == "wrath" then -- holy nova with knockback (the +damage buff starts after it)
+    local R = u.radius * p.area
+    local n = query(S, p.x, p.y, R, q)
+    S.ultT = 0
+    for i = 1, n do
+      local e = q[i]
+      local dx, dy = e.x - p.x, e.y - p.y
+      local d = sqrt(dx * dx + dy * dy) + 0.01
+      damage(S, e, u.dmg * hs, dx / d * u.knock, dy / d * u.knock)
+    end
+    S.ultT = u.dur
+    S.hooks.fx(S, "ultnova", p.x, p.y, R, u)
+  elseif u.kind == "dance" then
+    S.ultImm = u.imm
+  elseif u.kind == "tranq" then
+    local n = query(S, p.x, p.y, S.viewR, q)
+    for i = 1, n do rootOrSlow(S, q[i], u.root) end
+    S.hooks.fx(S, "ultnova", p.x, p.y, S.viewR * 0.6, u)
+  elseif u.kind == "infernal" then
+    local R = u.radius * p.area
+    local x, y = clusterPoint(S, R)
+    x, y = x or p.x + p.fx * 120, y or p.y + p.fy * 120
+    local n = query(S, x, y, R, q)
+    for i = 1, n do
+      local e = q[i]
+      damage(S, e, u.dmg * hs)
+      if not e.dead then rootOrSlow(S, e, u.stun) end
+    end
+    S.infernal = { x = x, y = y, cd = 0.6, face = 1, moving = false, re = 0 }
+    S.hooks.fx(S, "infernal", x, y, R, u)
+  elseif u.kind == "winter" then
+    S.ultR = u.radius
+  end
+  S.curSrc = prev
+  S.hooks.fx(S, "ult", u)
+  return true
+end
+
+-- the running ultimate's per-step part
+local function stepUlt(S, dt)
+  local u, p, q = S.cdef.ult, S.p, S.q3
+  local hs = Sim.HpScale(S.t)
+  S.curSrc = u.id
+  S.ultAcc = S.ultAcc - dt
+  if u.kind == "tranq" then
+    local h = healP(S, p.maxhp * u.heal / u.dur * dt * S.ascR.healMul)
+    S.healAcc = (S.healAcc or 0) + h
+    if S.healAcc >= 5 then S.hooks.heal(S, S.healAcc); S.healAcc = 0 end
+  elseif u.kind == "warp" then
+    if S.ultAcc <= 0 then
+      S.ultAcc = u.slowEvery
+      local n = query(S, p.x, p.y, S.viewR, q)
+      for i = 1, n do Sim.Slow(q[i], u.slowEvery * (S.ccMul or 1)) end
+    end
+  elseif u.kind == "winter" then
+    if S.ultAcc <= 0 then
+      S.ultAcc = u.tick
+      local R = S.ultR * p.area
+      local n = query(S, p.x, p.y, R, q)
+      for i = 1, n do
+        local e = q[i]
+        Sim.Slow(e, u.slow * (S.ccMul or 1))
+        damage(S, e, u.dmg * hs)
+      end
+      S.hooks.fx(S, "winter", p.x, p.y, R, u)
+      S.ultR = S.ultR + u.grow
+    end
+  elseif u.kind == "infernal" and S.infernal then
+    local inf = S.infernal
+    inf.cd = inf.cd - dt
+    inf.re = inf.re - dt
+    local t = inf.tgt
+    if not t or t.dead or inf.re <= 0 then -- the nearest enemy around you
+      inf.re = 0.5
+      local n = query(S, p.x, p.y, 320 * p.area, q)
+      local bd = math.huge
+      t = nil
+      for i = 1, n do
+        local e = q[i]
+        local dx, dy = e.x - inf.x, e.y - inf.y
+        local d2 = dx * dx + dy * dy + (e.def.stay and 1e6 or 0)
+        if d2 < bd then t, bd = e, d2 end
+      end
+      inf.tgt = t
+    end
+    local tx, ty
+    if t then tx, ty = t.x, t.y else tx, ty = p.x - 50, p.y + 20 end
+    local dx, dy = tx - inf.x, ty - inf.y
+    local d = sqrt(dx * dx + dy * dy)
+    if d > S.viewR then inf.x, inf.y, d = p.x - p.fx * 40, p.y - p.fy * 40, 0 end -- left behind
+    inf.moving = false
+    if d > (t and t.r + 20 or 6) then
+      local st = min(d, u.move * dt)
+      inf.x, inf.y = inf.x + dx / d * st, inf.y + dy / d * st
+      inf.moving = true
+      if abs(dx) > 2 then inf.face = dx < 0 and -1 or 1 end
+    end
+    if inf.cd <= 0 then -- a smash around itself
+      local R = u.aoeR * p.area
+      local n = query(S, inf.x, inf.y, R, q)
+      if n > 0 then
+        inf.cd = u.tick
+        for i = 1, n do
+          local e = q[i]
+          local ex, ey = e.x - inf.x, e.y - inf.y
+          local ed = sqrt(ex * ex + ey * ey) + 0.01
+          damage(S, e, u.aoe * hs, ex / ed * 60, ey / ed * 60)
+        end
+        S.hooks.fx(S, "smash", inf.x, inf.y, R, u)
+      else
+        inf.cd = 0.2
+      end
+    end
+  end
+  S.curSrc = nil
+end
+
+-- dash movement, Warglaives cuts, Sulfuras meteors and Frostmourne's ghouls (once per step, after the grid is built)
+local function stepGameplay(S, dt)
+  local p, q, L = S.p, S.q3, S.legend
+  -- ultimate: charge while none runs; kills add at most killCap a second
+  local U = C.ULT
+  if S.ultT > 0 then
+    stepUlt(S, dt)
+    S.ultT = S.ultT - dt
+    if S.ultT <= 0 then S.ultT, S.infernal, S.ultR = 0, nil, 0 end
+  elseif S.ult < U.max and S.cdef.ult then
+    local was = S.ult
+    S.ultBank = min(U.killCap * U.killBank, (S.ultBank or 0) + S.ultKills * U.perKill)
+    local k = min(S.ultBank, U.killCap * dt)
+    S.ultBank = S.ultBank - k
+    S.ult = min(U.max, S.ult + U.perSec * dt + k)
+    if S.ult >= U.max and was < U.max then S.hooks.fx(S, "ultReady") end
+  end
+  S.ultKills = 0
+  if S.ultImm > 0 then S.ultImm = S.ultImm - dt end
+  -- Warglaives: the dash cuts through what it passes
+  if S.dashT > 0 and L.warglaives then
+    local l = C.LEGEND_BY_ID.warglaives
+    local n = query(S, p.x, p.y, l.radius, q)
+    S.curSrc = "warglaives"
+    for i = 1, n do
+      local e = q[i]
+      if e.dashHit ~= S.dashN then e.dashHit = S.dashN; damage(S, e, l.dmg * Sim.HpScale(S.t)) end
+    end
+    S.curSrc = nil
+  end
+  -- token buckets: Ashbringer heals, Thunderfury arcs per second
+  if L.ashbringer then local l = C.LEGEND_BY_ID.ashbringer; S.ashTok = min(l.healPerSec, S.ashTok + l.healPerSec * dt) end
+  if L.thunderfury then local l = C.LEGEND_BY_ID.thunderfury; S.tfTok = min(l.perSec, S.tfTok + l.perSec * dt) end
+  -- Sulfuras: a meteor on the thickest pack every few seconds
+  if L.sulfuras then
+    S.sulfT = S.sulfT - dt
+    if S.sulfT <= 0 then
+      local l = C.LEGEND_BY_ID.sulfuras
+      local x, y = clusterPoint(S, l.radius)
+      if x then
+        S.sulfT = l.every
+        local w = S.sulfW
+        if not w then
+          w = { id = "sulfuras", def = { color = l.color, sprite = "fireball", name = l.short }, radius = l.radius, dmg = l.dmg }
+          S.sulfW = w
+        end
+        w.dmg = l.dmg * Sim.HpScale(S.t)
+        local imp = { x = x, y = y, t = l.delay, w = w, src = "sulfuras" }
+        S.nImp = S.nImp + 1
+        S.impacts[S.nImp] = imp
+        S.hooks.fx(S, "fall", x, y, l.delay, w)
+      else
+        S.sulfT = 0.5
+      end
+    end
+  end
+  -- Frostmourne's ghouls: chase and claw for their life, then crumble
+  local G = S.ghouls
+  if #G > 0 then
+    local l = C.LEGEND_BY_ID.frostmourne
+    local dmg = l.dmg * Sim.HpScale(S.t) ^ 0.8
+    S.curSrc = "frostmourne"
+    local j = 0
+    for i = 1, #G do
+      local g = G[i]
+      g.t = g.t - dt
+      if g.t > 0 then
+        j = j + 1
+        G[j] = g
+        g.cd, g.re = g.cd - dt, g.re - dt
+        local t = g.tgt
+        if not t or t.dead or g.re <= 0 then
+          g.re = 0.4
+          local n = query(S, p.x, p.y, l.range, q)
+          local bd = math.huge
+          t = nil
+          for k = 1, n do
+            local e = q[k]
+            local dx, dy = e.x - g.x, e.y - g.y
+            local d2 = dx * dx + dy * dy + (e.def.stay and 1e6 or 0)
+            if d2 < bd then t, bd = e, d2 end
+          end
+          g.tgt = t
+        end
+        g.moving = false
+        if t then
+          local dx, dy = t.x - g.x, t.y - g.y
+          local d = sqrt(dx * dx + dy * dy) + 0.01
+          if d < t.r + 14 then
+            if g.cd <= 0 then g.cd = l.cd; damage(S, t, dmg, dx / d * 50, dy / d * 50) end
+          else
+            local st = min(d, l.move * dt)
+            g.x, g.y, g.moving = g.x + dx / d * st, g.y + dy / d * st, true
+          end
+          g.face = dx < 0 and -1 or 1
+        end
+      end
+    end
+    for i = j + 1, #G do G[i] = nil end
+    S.curSrc = nil
   end
 end
 
@@ -1329,9 +1752,7 @@ end
 -- coins, chests and potions are handled in Sim.Step's item loop
 local PICKUP = {}
 function PICKUP.chicken(S)
-  local p = S.p
-  local h = min(p.maxhp - p.hp, p.maxhp * C.PICKUPS.chicken.heal * S.ascR.healMul)
-  p.hp = p.hp + h
+  local h = healP(S, S.p.maxhp * C.PICKUPS.chicken.heal * S.ascR.healMul)
   S.hooks.heal(S, h)
 end
 function PICKUP.magnet(S)
@@ -1604,16 +2025,27 @@ function Sim.Step(S, dt, ix, iy)
   -- player
   ix, iy = ix or 0, iy or 0
   local len = sqrt(ix * ix + iy * iy)
-  if len > 0 then
+  if S.dashT > 0 then -- dashing: the burst carries you, input waits
+    local v = C.DASH.dist / C.DASH.time
+    local st = min(dt, S.dashT)
+    p.x, p.y = p.x + S.dashX * v * st, p.y + S.dashY * v * st
+    p.moving = true
+    S.dashT = S.dashT - dt
+    if S.dashT < 0 then S.dashT = 0 end
+  elseif len > 0 then
     ix, iy = ix / len, iy / len
     p.fx, p.fy = ix, iy
-    p.x, p.y = p.x + ix * p.speed * dt, p.y + iy * p.speed * dt
+    local sp = p.speed
+    if S.ultT > 0 and S.cdef.ult.speedMul then sp = sp * S.cdef.ult.speedMul end
+    p.x, p.y = p.x + ix * sp * dt, p.y + iy * sp * dt
     p.moving = true
   else
     p.moving = false
   end
   p.hp = min(p.maxhp, p.hp + p.regen * dt)
   if p.iframes > 0 then p.iframes = p.iframes - dt end
+  if S.dashInv > 0 then S.dashInv = S.dashInv - dt end
+  if S.dashCd > 0 then S.dashCd = S.dashCd - dt end
 
   -- enemies
   local E, far = S.enemies, S.viewR * 1.7
@@ -1667,6 +2099,8 @@ function Sim.Step(S, dt, ix, iy)
 
   gridBuild(S)
   separate(S)
+  stepGameplay(S, dt) -- ultimate, dash cuts, legendaries
+  if S.state ~= "play" then return end
 
   -- weapons
   for i = 1, #S.wlist do
@@ -1738,13 +2172,17 @@ function Sim.Step(S, dt, ix, iy)
     local d2 = dx * dx + dy * dy
     if d2 < (p.r + 16) ^ 2 then
       it.dead = true
-      if it.kind == "potion" then p.hp = min(p.maxhp, p.hp + p.maxhp * 0.3 * S.ascR.healMul)
+      if it.kind == "potion" then healP(S, p.maxhp * 0.3 * S.ascR.healMul)
       elseif it.kind == "coin" then S.gold = S.gold + (it.value or 1) * S.goldMul * Sim.EndlessGold(S.t)
       elseif it.kind == "chest" then
         -- Ascension 9: one upgrade fewer (min 1); Luck: 15% per rank for one more
         local n = max(1, (it.value or 1) - S.ascR.chestLess)
         if (S.luck or 0) > 0 and random() < 0.15 * S.luck then n = n + 1 end
         S.chestN = S.chestN + n
+        -- 0.7: from 4:00 a chest may offer a legendary instead (the Frost Lich's always does, with a free slot)
+        if not S.legendOffer and #S.legends < C.LEGEND_SLOTS and (it.boss or S.t >= C.LEGEND_FROM) then
+          if it.boss or random() < C.LEGEND_CHANCE + C.LEGEND_LUCK * (S.luck or 0) then S.legendOffer = Sim.RollLegend(S) end
+        end
       else
         local pk = PICKUP[it.kind] -- magnet, chicken, bomb
         if pk then pk(S, it) end
@@ -1792,7 +2230,9 @@ end
 -- v1 saves still load (the new fields start empty).
 -- v3 (0.6): Limit Break stacks, Ascension level, Endless (won10, endless, banked gold), boss schedule, elite
 -- interval, revives / banishes left and the banished ids. v2 saves load with those at their defaults.
-Sim.SAVE_VERSION = 3
+-- v4 (0.7): dash cooldown, ultimate charge / time left / uses, legendaries held and offered, Val'anyr's shield,
+-- the boss-chest flag on items. v1-v3 saves load with an empty charge and no legendaries.
+Sim.SAVE_VERSION = 4
 
 function Sim.Serialize(S)
   local p = S.p
@@ -1813,7 +2253,11 @@ function Sim.Serialize(S)
     won10 = S.won10 or nil, endless = S.endless or nil, banked = S.banked,
     nextBoss = S.nextBoss, bossN = S.bossN, bossKills = S.bossKills, nextEliteEvery = S.eliteEvery,
     revives = S.revives, revived = S.revived, banishes = S.banishes, banished = copyFlat(S.banished),
+    -- v4
+    dashCd = S.dashCd, ult = S.ult, ultT = S.ultT, ultN = S.ultN, ultFirst = S.ultFirst, ultR = S.ultR,
+    legends = {}, legendOffer = S.legendOffer, shield = S.shield, sulfT = S.sulfT,
   }
+  for i, id in ipairs(S.legends) do d.legends[i] = id end
   for i, w in ipairs(S.wlist) do d.weapons[i] = { w.id, w.level, w.timer or 0, w.angle or 0 } end
   for i, id in ipairs(S.plist) do d.passives[i] = { id, S.passives[id] } end
   for i = 1, S.nE do
@@ -1824,7 +2268,7 @@ function Sim.Serialize(S)
     end
   end
   for i = 1, S.nG do local g = S.gems[i]; if not g.dead then d.gems[#d.gems + 1] = { g.x, g.y, g.xp } end end
-  for i = 1, S.nI do local it = S.items[i]; if not it.dead then d.items[#d.items + 1] = { it.kind, it.x, it.y, it.value } end end
+  for i = 1, S.nI do local it = S.items[i]; if not it.dead then d.items[#d.items + 1] = { it.kind, it.x, it.y, it.value, it.boss and 1 or nil } end end
   if S.choices then
     d.choices = {}
     for i, c in ipairs(S.choices) do d.choices[i] = { c.kind, c.id, c.level } end
@@ -1878,6 +2322,12 @@ function Sim.Deserialize(d, opts)
   if d.banishes then S.banishes = d.banishes end
   if type(d.banished) == "table" then for k, v in pairs(d.banished) do S.banished[k] = v end end
   if d.nextEliteEvery then S.eliteEvery = d.nextEliteEvery end
+  -- v4: legendaries after the Limit Break stacks (their stat parts do not depend on the order)
+  for _, id in ipairs(type(d.legends) == "table" and d.legends or {}) do Sim.AddLegend(S, id) end
+  S.legendOffer = C.LEGEND_BY_ID[d.legendOffer or ""] and not S.legend[d.legendOffer] and d.legendOffer or nil
+  S.dashCd, S.ult, S.ultN, S.ultFirst = d.dashCd or 0, math.min(C.ULT.max, d.ult or 0), d.ultN or 0, d.ultFirst
+  if S.cdef.ult and (d.ultT or 0) > 0 then S.ultT, S.ultR = d.ultT, d.ultR or 0 end
+  S.shield, S.sulfT = d.shield or 0, d.sulfT or 0
   local p, dp = S.p, d.p
   p.x, p.y, p.xp, p.level, p.fx, p.fy = dp.x, dp.y, dp.xp, dp.level, dp.fx, dp.fy
   p.hp = math.min(dp.hp, p.maxhp)
@@ -1906,7 +2356,7 @@ function Sim.Deserialize(d, opts)
     S.gems[S.nG] = g
   end
   for _, id in ipairs(d.items or {}) do
-    local it = { kind = id[1], x = id[2], y = id[3], dead = false, value = id[4] }
+    local it = { kind = id[1], x = id[2], y = id[3], dead = false, value = id[4], boss = id[5] == 1 or nil }
     S.nI = S.nI + 1
     S.items[S.nI] = it
   end

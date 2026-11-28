@@ -53,9 +53,15 @@ local SFX = {
   brazier  = { "PUT_DOWN_SMALL_CHAIN", 1212, max = 1, window = 0.3 },
   ebolt    = { "UI_73_ARTIFACT_OVERLOADED_ORB_IMPACT_LOW", 97598, max = 1, window = 0.35 },
   unlock   = { "UI_LEGENDARY_LOOT_TOAST", 63971 }, -- a class unlock (distinct from the achievement toast)
+  -- 0.7: dash, ultimate, legendaries. The dash kit has no SOUNDKIT name: SoundKit 42601 = the Hunter Disengage
+  -- cast whooshes (SoundKitEntry -> files 1067661-1067665, sound/spells/spell_hu_disengage_cast_01..05.ogg)
+  dash     = { false, 42601, max = 1, window = 0.2 },
+  ult      = { "UI_72_ARTIFACT_FORGE_ACTIVATE_FINAL_TIER", 83681 },
+  legend   = { "UI_RUNECARVING_SELECT_LEGENDARY_POWER", 166310 },
+  legendOffer = { "UI_LEGENDARY_LOOT_TOAST", 63971 },
 }
 -- Sim fx / pickup kinds that make a sound (same name in SFX)
-local FX_SOUND = { goblin = true, goblinKilled = true, ring = true }
+local FX_SOUND = { goblin = true, goblinKilled = true, ring = true, dash = true, ult = true, legend = true }
 local PICKUP_SOUND = { coin = true, bomb = true, chicken = true, magnet = true }
 ns.SFX = SFX
 local sfxT, sfxN = {}, {}
@@ -126,6 +132,7 @@ local hooks = {
   chest = function(s)
     mode = "chest"
     UI.Chest(s)
+    if s.legendOffer then ns.Sfx("legendOffer") end
   end,
   evolve = function(s, w)
     R.Fx(s, "evolve", w)
@@ -428,10 +435,33 @@ function ns.Skip()
   return false
 end
 
--- chest screen: first press opens (upgrades applied, revealed one by one), the next closes
+-- 0.7: Space in play dashes, E fires the class ultimate
+function ns.Dash()
+  if mode ~= "play" or not S then return false end
+  return Sim.Dash(S)
+end
+
+function ns.Ult()
+  if mode ~= "play" or not S then return false end
+  return Sim.Ult(S)
+end
+
+-- chest screen with a legendary offer: Leave takes the chest's upgrades instead (L or 2)
+function ns.LeaveLegend()
+  if mode ~= "chest" or not S or not S.legendOffer then return false end
+  local list = Sim.LeaveLegend(S)
+  UI.ChestOpened(S, list)
+  ns.Sfx("chest")
+  return true
+end
+
+-- chest screen: first press opens (upgrades applied, revealed one by one), the next closes; with a legendary
+-- offer the first press takes it
 function ns.ChestAction()
   if mode ~= "chest" or not S then return end
-  if S.chestN > 0 then
+  if S.legendOffer and S.chestN > 0 then
+    UI.ChestOpened(S, Sim.TakeLegend(S))
+  elseif S.chestN > 0 then
     local list = Sim.OpenChest(S)
     UI.ChestOpened(S, list)
     ns.Sfx("chest")
@@ -486,6 +516,10 @@ local function onKey(key, down)
     return true
   end
   if down and mode == "title" and key == "ESCAPE" and UI.SubOpen() then UI.ShowSub(nil) return true end
+  -- 0.7: Space dashes and E fires the ultimate in play only (elsewhere both keep their old meanings)
+  if down and mode == "play" and key == "SPACE" then ns.Dash() return true end
+  if down and mode == "play" and key == "E" then ns.Ult() return true end
+  if down and mode == "chest" and (key == "L" or key == "2") and S and S.legendOffer then ns.LeaveLegend() return true end
   if MOVE[key] then
     return mode == "play" -- movement is polled with IsKeyDown; outside play the character may walk
   end

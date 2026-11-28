@@ -2,13 +2,14 @@
 ## Title: Scourge Survivors
 ## Notes: Scourge Survivors (formerly Azeroth Survivors): a Vampire Survivors-style arcade game inside WoW. /azs or /scourge to play.
 ## Author: petllama
-## Version: 0.6.3
+## Version: 0.7.0
 ## SavedVariables: AzerothSurvivorsDB
 ## AddonCompartmentFunc: AzerothSurvivors_OnAddonCompartmentClick
 ## IconTexture: Interface\Icons\Spell_Shadow_RaiseDead
 
 Content.lua
 ContentDK.lua
+ContentLegend.lua
 Sim.lua
 Render.lua
 UI.lua

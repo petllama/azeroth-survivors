@@ -10,6 +10,13 @@ C.CLASSES.deathknight = {
   hp = 125, speed = 128, armor = 1, crit = 0.05, regen = 0,
   start = "obliterate", kit = { "obliterate", "deathcoil", "dnd", "howlingblast", "raisedead" },
   unlock = "unlockedDK", -- db flag (and Sim unlocks key) that reveals the class
+  -- 0.7 ultimate (E): a freezing aura that grows each tick (C.ULT in ContentLegend.lua)
+  ult = {
+    id = "remorseless_winter", kind = "winter", name = "Remorseless Winter",
+    icon = "Interface\\Icons\\Ability_DeathKnight_RemorselessWinters", color = { 0.6, 0.85, 1 },
+    desc = "8 sec: a storm of ice around you hurts and slows enemies, growing a little with each pulse.",
+    dur = 8, radius = 105, grow = 5, tick = 0.5, dmg = 6, slow = 0.6,
+  },
 }
 C.CLASS_ORDER[#C.CLASS_ORDER + 1] = "deathknight"
 

@@ -119,7 +119,8 @@ SOUNDKIT = { UI_GARRISON_COMMAND_TABLE_FOLLOWER_LEVEL_UP = 46893, UI_GARRISON_CO
   UI_GARRISON_ARCHITECT_TABLE_UPGRADE = 44302, IG_MAINMENU_OPTION_CHECKBOX_ON = 856,
   UI_BONUS_LOOT_ROLL_START = 31579, TRADING_POST_UI_COLLECTING_COINS = 218228, UI_GARRISON_TOAST_INVASION_ALERT = 44292,
   UI_73_ARTIFACT_OVERLOADED_ORB_IMPACT_MEDIUM = 97597, UI_ADVENTURES_HEAL_FOLLOWER = 169288, UI_POWER_AURA_GENERIC = 23287,
-  PUT_DOWN_SMALL_CHAIN = 1212, UI_73_ARTIFACT_OVERLOADED_ORB_IMPACT_LOW = 97598, UI_LEGENDARY_LOOT_TOAST = 63971 }
+  PUT_DOWN_SMALL_CHAIN = 1212, UI_73_ARTIFACT_OVERLOADED_ORB_IMPACT_LOW = 97598, UI_LEGENDARY_LOOT_TOAST = 63971,
+  UI_72_ARTIFACT_FORGE_ACTIVATE_FINAL_TIER = 83681, UI_RUNECARVING_SELECT_LEGENDARY_POWER = 166310 }
 local played = {}
 function PlaySound(id) assert(type(id) == "number", "PlaySound needs a SoundKit id"); played[id] = (played[id] or 0) + 1; return true end
 -- guild / addon messages
@@ -851,7 +852,7 @@ do
   S.gold = 12
   key("F6", true)
   local sv = ns.db.save
-  assert(sv and sv.v == 3 and sv.meta.might == 1 and sv.curses.frail and sv.gold == 12 and sv.dmgBy, "save v2 fields")
+  assert(sv and sv.v == ns.Sim.SAVE_VERSION and sv.meta.might == 1 and sv.curses.frail and sv.gold == 12 and sv.dmgBy, "save v2 fields")
   -- reroll (R) and skip (S) on the level-up screen
   S.pendingLevels = 2
   tick(dt)
@@ -1562,6 +1563,300 @@ do
   end
   settle()
   print("hidden class ok: hidden before, 1 curse no unlock, 2 curses unlock + toast + sound, 7 cards, key 7, kit, ghoul, Death Coil heal, evolved: " .. table.concat(evolved, ", "))
+end
+
+-- 0.7 gameplay: Space dashes in play (and keeps its old meanings elsewhere), E fires the class ultimate (and keeps
+-- going at the victory panel), legendaries from chests (Take / Leave), their HUD, tally, results rows and saves
+do
+  local UI, Sim, C = ns.UI, ns.Sim, ns.Content
+  local function mode() return select(2, ns.State()) end
+  local function settle()
+    if not frame._shown then try(SlashCmdList.AZEROTHSURVIVORS, "") end
+    for _ = 1, 20 do
+      local m = mode()
+      if m == "over" then return end
+      if m == "levelup" then key("1", true)
+      elseif m == "chest" then key("SPACE", true)
+      elseif m == "victory" then key("C", true)
+      elseif m == "play" then key("ESCAPE", true)
+      elseif m == "pause" then key("Q", true)
+      elseif m == "title" then key("SPACE", true) end
+    end
+    assert(mode() == "over", "could not reach game over: " .. tostring(mode()))
+  end
+  local function play(n)
+    for _ = 1, n do
+      tick(dt)
+      local m = mode()
+      if m == "levelup" then key("1", true) elseif m == "chest" then key("SPACE", true); key("SPACE", true) end
+    end
+  end
+  local function startClass(cls)
+    settle()
+    key("C", true)
+    assert(mode() == "title", "C opens the class screen")
+    for i, id in ipairs(C.VisibleClasses(ns.db)) do if id == cls then key(tostring(i), true) end end
+    local S = ns.State()
+    assert(S.class == cls and mode() == "play", "start " .. cls)
+    return S
+  end
+  -- Space at the results screen still starts a run; Space in play dashes
+  settle()
+  key("SPACE", true)
+  assert(mode() == "play" and frame._prop == false, "SPACE on the results screen starts a run")
+  local S = ns.State()
+  S.invuln = false
+  for _ = 1, 5 do tick(dt) end
+  S.p.fx, S.p.fy = 0, 1
+  local x0, y0 = S.p.x, S.p.y
+  local nDash = played[42601] or 0
+  key("SPACE", true)
+  assert(frame._prop == false and S.dashT > 0 and S.dashInv > 0 and math.abs(S.dashCd - C.DASH.cd) < 1e-6, "SPACE in play dashes")
+  assert((played[42601] or 0) == nDash + 1, "dash sound (SoundKit 42601)")
+  key("SPACE", false)
+  assert(frame._prop == false, "SPACE key-up is swallowed too")
+  -- an enemy right on the path does not hurt during the dash
+  local e = Sim.SpawnEnemy(S, "brute", S.p.x, S.p.y + 40, true); e.root = 1e9
+  local hp0 = S.p.hp
+  S.p.iframes = 0
+  for _ = 1, 12 do tick(dt) end
+  assert(math.abs(S.p.y - y0 - C.DASH.dist) < 6 and math.abs(S.p.x - x0) < 1, "dash covers its distance: " .. (S.p.y - y0))
+  assert(S.p.hp >= hp0, "no contact damage while dashing")
+  e.dead = true
+  assert(ns.Render.dashBar._shown, "dash cooldown bar under the health bar")
+  assert(UI.dashButton.cover._h > 1, "HUD dash button shows the cooldown")
+  key("SPACE", true)
+  assert(S.dashN == 1, "no second dash during the cooldown")
+  for _ = 1, 60 * (C.DASH.cd + 0.2) do tick(dt); if mode() ~= "play" then if mode() == "levelup" then key("1", true) else key("SPACE", true); key("SPACE", true) end end end
+  assert(S.dashCd <= 0 and not ns.Render.dashBar._shown, "dash recharged after its cooldown")
+  do -- HUD layout: E button bottom centre, the dash button left of it, legendary slots right of the skill row
+    local u, d = UI.ultButton, UI.dashButton
+    assert(u._pt[1] == "BOTTOM" and u._pt[4] == 0 and u._pt[5] >= 8 and u._w <= 60, "E button at the bottom centre")
+    assert(d._pt[2] == u and d._pt[1] == "BOTTOMRIGHT" and d._pt[3] == "BOTTOMLEFT" and d._pt[4] <= -8, "dash button left of the E button")
+    assert(u.name._pt[1] == "BOTTOM" and u.name._pt[3] == "TOP", "ultimate name above its button")
+    local lastSkill = 8 + 6 * 27 -- six weapon slots of 24 px every 27 px
+    for i, f in ipairs(UI.legendSlots) do
+      assert(f._pt[4] >= lastSkill + 4 and f._pt[4] + 24 <= 1000 / 2 - 60, "legendary slot " .. i .. " clear of the skills and the timer")
+    end
+    -- class cards: the start line (left) and the E line (right) do not meet (same estimate as the title check)
+    for _, id in ipairs(C.CLASS_ORDER) do
+      local b = UI.panels.title.cards[id]
+      local s1 = (b.ult._text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+      local startW = #("Starts with " .. C.WEAPONS[C.CLASSES[id].start].name) * 10 * 0.52
+      assert(10 + startW + 8 < 300 - 8 - #s1 * 10 * 0.52, id .. ": start and ultimate lines overlap on the card")
+    end
+  end
+  print(string.format("dash ok: %.0f px, untouchable, %d s cooldown, bar + HUD button, sound; HUD layout", C.DASH.dist, C.DASH.cd))
+  -- E: nothing until charged; then the class ultimate for every class (the hidden one too), credited to its row
+  for _, cls in ipairs(C.CLASS_ORDER) do
+    local hidden = not C.ClassVisible(cls, ns.db)
+    if hidden then ns.db.unlockedDK = true end
+    S = startClass(cls)
+    S.invuln = true
+    local u = C.CLASSES[cls].ult
+    tick(dt)
+    assert(u and UI.ultButton._shown and UI.ultButton.name._text == u.name, cls .. ": HUD ultimate button")
+    key("E", true)
+    assert(frame._prop == false and S.ultN == 0, cls .. ": E does nothing before the charge is full")
+    for j = 1, 24 do Sim.SpawnEnemy(S, "brute", S.p.x + math.cos(j) * (60 + j * 6), S.p.y + math.sin(j) * (60 + j * 6), true) end
+    play(10)
+    S.ult = C.ULT.max
+    tick(dt)
+    local nU = played[SOUNDKIT.UI_72_ARTIFACT_FORGE_ACTIVATE_FINAL_TIER] or 0
+    key("E", true)
+    assert(S.ultN == 1 and S.ultT > 0 and S.ult == 0, cls .. ": E fires the ultimate")
+    assert((played[SOUNDKIT.UI_72_ARTIFACT_FORGE_ACTIVATE_FINAL_TIER] or 0) == nU + 1, cls .. ": ultimate sound")
+    play(60 * (u.dur + 1))
+    assert(S.ultT == 0, cls .. ": the ultimate ends")
+    if u.dmg or u.dmgMul or u.allCrit then assert((S.dmgBy[u.id] or 0) > 0, cls .. ": ultimate damage credited to " .. u.id) end
+    if u.kind == "tranq" then assert(S.p.hp > 0, "druid alive") end
+    for k in pairs(S.dmgBy) do assert(C.WEAPONS[k] or UI.SOURCES[k], cls .. ": unknown damage source " .. k) end
+    -- charge from play: about a minute and a half for the first one
+    local Q = Sim.New({ class = cls, viewR = 677, cap = 0, invuln = true })
+    Q.xpMul, Q.nextSwarm, Q.nextElite = 0, 1e9, 1e9 -- nothing to kill, no level-ups
+    local t = 0
+    while not Sim.UltReady(Q) and t < 200 do Sim.Step(Q, 0.05, 0, 0); t = t + 0.05 end
+    local full = C.ULT.max / C.ULT.perSec -- time alone (braziers may still give a few kills)
+    assert(t > full * 0.8 and t < full + 1, cls .. ": with (almost) no kills the first ultimate after " .. t .. " s")
+    settle()
+    if u.dmg or u.dmgMul or u.allCrit then
+      local row
+      for _, r in ipairs(UI.panels.over.rows) do if r._shown and r.name._text == u.name then row = r end end
+      assert(row, cls .. ": results row for " .. u.name)
+    end
+    if hidden then ns.db.unlockedDK = false end
+  end
+  print("ultimates ok: E charged/uncharged, every class's ultimate fires, ends, credits its row, charge from time")
+  -- crowd control follows the 0.6.1 rules: Tranquility roots, but not the boss, and not twice inside the immunity
+  do
+    local T = Sim.New({ class = "druid", viewR = 677, cap = 0, invuln = true })
+    local g = Sim.SpawnEnemy(T, "ghoul", 100, 0, true)
+    local el = Sim.SpawnEnemy(T, "elite", -100, 0, true)
+    local b = Sim.SpawnEnemy(T, "boss", 0, 150, true)
+    Sim.Step(T, 1 / 60, 0, 0)
+    T.ult = C.ULT.max
+    assert(Sim.Ult(T), "Tranquility fires")
+    assert(g.root > 1.4 and math.abs(el.root - g.root * 0.5) < 0.01 and b.root == 0 and b.slow > 0, "roots: full, half on elites, the boss only slowed")
+    T.p.hp = 10
+    g.dead, el.dead, b.dead, T.boss = true, true, true, nil -- nothing hits back while it heals
+    for _ = 1, 60 * 5 do Sim.Step(T, 1 / 60, 0, 0) end
+    assert(T.p.hp > 10 + T.p.maxhp * 0.27, "Tranquility heals about 30%: " .. T.p.hp)
+    -- Time Warp: cooldowns x0.6 while it runs
+    local M = Sim.New({ class = "mage", viewR = 677, cap = 0, invuln = true })
+    local w = M.wlist[1]
+    local h0 = Sim.Haste(M, w)
+    M.ult = C.ULT.max; Sim.Ult(M)
+    assert(math.abs(Sim.Haste(M, w) - h0 * 0.6) < 1e-9, "Time Warp shortens cooldowns")
+    -- Rapid Fire: only the Hunter's own skills
+    local Hn = Sim.New({ class = "hunter", viewR = 677, cap = 0, invuln = true })
+    local own, other = Hn.wlist[1], Sim.AddWeapon(Hn, "frostbolt")
+    Hn.ult = C.ULT.max; Sim.Ult(Hn)
+    assert(Sim.Haste(Hn, own) < Hn.p.haste * 0.5 and Sim.Haste(Hn, other) == Hn.p.haste, "Rapid Fire: Hunter skills only")
+    print("ultimate rules ok: roots (elite half, boss slowed), Tranquility heal, Time Warp and Rapid Fire cooldowns")
+  end
+  -- legendaries: none before 4:00; a boss chest always offers one; Leave = the normal upgrades; Take = the legendary
+  S = startClass("paladin")
+  S.invuln = true
+  play(30)
+  Sim.DropItem(S, "chest", S.p.x, S.p.y, 1)
+  tick(dt)
+  assert(mode() == "chest" and not S.legendOffer, "no legendary before 4:00")
+  key("SPACE", true); key("SPACE", true)
+  S.t = 300
+  local it = Sim.DropItem(S, "chest", S.p.x, S.p.y, 1); it.boss = true
+  tick(dt)
+  assert(mode() == "chest" and S.legendOffer, "the Frost Lich's chest offers a legendary")
+  local ch = UI.panels.chest
+  assert(ch.leave._shown and ch.open._text == "Take (SPACE)" and ch.title._text:find("Legendary", 1, true), "Take / Leave on the chest screen")
+  assert(ch.cards[1]._shown and ch.cards[1].desc._text == C.LegendText(C.LEGEND_BY_ID[S.legendOffer]), "the offer card shows the effect")
+  assert(played[SOUNDKIT.UI_LEGENDARY_LOOT_TOAST], "legendary offer sound")
+  do -- the two buttons sit side by side, inside the panel
+    local o, l = ch.open._pt, ch.leave._pt
+    assert(o[4] + 100 <= l[4] - 100 + 1 and math.abs(o[4]) + 100 <= 500 and math.abs(l[4]) + 100 <= 500, "Take and Leave overlap")
+  end
+  local picks0 = S.picks or 0
+  key("L", true)
+  assert(not S.legendOffer and #S.legends == 0 and S.chestN == 0 and S.chestRewards and S.chestRewards[1].kind ~= "legend", "Leave gives the normal upgrades")
+  assert(not ch.leave._shown, "Leave button hidden after leaving")
+  key("SPACE", true); key("SPACE", true)
+  assert(mode() == "play", "back to play after Leave")
+  local seen = {}
+  for n = 1, 2 do
+    it = Sim.DropItem(S, "chest", S.p.x, S.p.y, 3); it.boss = true
+    tick(dt)
+    local id = S.legendOffer
+    assert(mode() == "chest" and id and not seen[id], "offer " .. n .. " (never one already held)")
+    seen[id] = true
+    local nL = played[SOUNDKIT.UI_RUNECARVING_SELECT_LEGENDARY_POWER] or 0
+    key("SPACE", true)
+    assert(S.legends[n] == id and S.legend[id] and S.chestN == 0, "SPACE takes the legendary")
+    assert(S.chestRewards[1].kind == "legend" and ch.cards[1]._shown, "the legendary card on the chest screen")
+    assert((played[SOUNDKIT.UI_RUNECARVING_SELECT_LEGENDARY_POWER] or 0) == nL + 1, "legendary sound")
+    key("SPACE", true)
+    assert(mode() == "play", "closed")
+    play(2)
+    assert(UI.legendSlots[n]._shown and UI.legendSlots[n].icon._tex == C.LEGEND_BY_ID[id].icon, "HUD legendary slot " .. n)
+  end
+  it = Sim.DropItem(S, "chest", S.p.x, S.p.y, 1); it.boss = true
+  tick(dt)
+  assert(mode() == "chest" and not S.legendOffer, "no offer with both slots full")
+  key("SPACE", true); key("SPACE", true)
+  local tally = table.concat(UI.BuildTally(S), "\n")
+  assert(tally:find("Legendaries", 1, true), "the build tally lists the legendaries")
+  -- save / load keeps the dash cooldown, the charge and the legendaries
+  play(5)
+  if mode() ~= "play" then play(5) end
+  S.ult, S.dashCd = 57, 2.5
+  key("F6", true)
+  local sv = ns.db.save
+  assert(sv and sv.v == 4 and #sv.legends == 2 and math.abs(sv.ult - 57) < 1e-6 and math.abs(sv.dashCd - 2.5) < 1e-6, "save v4 fields")
+  key("F9", true)
+  local S2 = ns.State()
+  assert(S2 ~= S and S2.legends[1] == S.legends[1] and S2.legends[2] == S.legends[2] and math.abs(S2.ult - 57) < 1e-6, "load restores the legendaries and the charge")
+  assert(math.abs(S2.p.might - S.p.might) < 1e-9 and S2.p.maxhp == S.p.maxhp and math.abs(S2.p.area - S.p.area) < 1e-9, "legendary stats after load")
+  key("P", true)
+  settle()
+  -- every legendary's effect runs (two at a time), credited to a named source
+  for i = 1, #C.LEGENDS, 2 do
+    S = startClass(i <= 4 and "rogue" or "warlock")
+    S.invuln = true
+    S.p.hp = S.p.maxhp * 0.5
+    for j = i, math.min(i + 1, #C.LEGENDS) do assert(Sim.AddLegend(S, C.LEGENDS[j].id), "add " .. C.LEGENDS[j].id) end
+    for j = 1, 30 do Sim.SpawnEnemy(S, "ghoul", S.p.x + math.cos(j) * 150, S.p.y + math.sin(j) * 150, true) end
+    for f = 1, 60 * 25 do
+      tick(dt)
+      local m = mode()
+      if m == "levelup" then key("1", true) elseif m == "chest" then key("SPACE", true); key("SPACE", true) end
+      if f % 90 == 0 then
+        key("SPACE", true) -- dash (Warglaives)
+        for j = 1, 6 do Sim.SpawnEnemy(S, "ghoul", S.p.x + math.cos(j + f) * 120, S.p.y + math.sin(j + f) * 120, true) end
+      end
+    end
+    for j = i, math.min(i + 1, #C.LEGENDS) do
+      local id = C.LEGENDS[j].id
+      if id == "thunderfury" or id == "sulfuras" or id == "warglaives" or id == "frostmourne" then
+        assert((S.dmgBy[id] or 0) > 0, id .. " should deal damage")
+      end
+    end
+    for k in pairs(S.dmgBy) do assert(C.WEAPONS[k] or UI.SOURCES[k], "unknown damage source " .. k) end
+    settle()
+  end
+  -- Val'anyr: heals become a shield, capped; the shield soaks a hit
+  do
+    local V = Sim.New({ class = "paladin", viewR = 677, cap = 0 })
+    Sim.AddLegend(V, "valanyr")
+    Sim.Heal(V, 1000)
+    assert(math.abs(V.shield - V.p.maxhp * 0.3) < 1e-6, "shield capped at 30%")
+    local hp = V.p.hp
+    local b = Sim.SpawnEnemy(V, "brute", 5, 0, true)
+    Sim.Step(V, 1 / 60, 0, 0)
+    assert(V.p.hp == hp and V.shield < V.p.maxhp * 0.3, "the shield soaks the hit")
+    -- Frostmourne: -15% base health; Atiesh within the area cap and cooldown floor; Thori'dal +1 bolt and pierce
+    local F = Sim.New({ class = "mage", viewR = 677, cap = 0, meta = { area = 5 } })
+    local hp0 = F.p.maxhp
+    Sim.AddLegend(F, "frostmourne")
+    assert(F.p.maxhp == hp0 - math.floor(C.CLASSES.mage.hp * 0.15 + 0.5), "Frostmourne health cut")
+    for _ = 1, 5 do Sim.AddPassive(F, "area") end
+    Sim.AddLegend(F, "atiesh")
+    assert(F.p.area <= C.AREA_CAP + 1e-9, "Atiesh respects the area cap")
+    assert(not Sim.AddLegend(F, "thoridal"), "only two slots")
+    local T = Sim.New({ class = "mage", viewR = 677, cap = 0 })
+    local fb = T.wlist[1]
+    local n0 = Sim.Count(T, fb)
+    Sim.AddLegend(T, "thoridal")
+    assert(Sim.Count(T, fb) == n0 + 1, "Thori'dal +1 bolt")
+    T.p.haste = 0.5
+    Sim.AddLegend(T, "atiesh")
+    assert(T.p.haste >= C.LIMIT_HASTE_FLOOR - 1e-9, "Atiesh respects the cooldown floor")
+    -- Warglaives halve the dash cooldown
+    local G = Sim.New({ class = "rogue", viewR = 677, cap = 0 })
+    Sim.AddLegend(G, "warglaives")
+    assert(Sim.Dash(G) and math.abs(G.dashCd - C.DASH.cd * C.LEGEND_BY_ID.warglaives.dashCd) < 1e-9, "Warglaives: shorter cooldown")
+    assert(not Sim.Dash(G), "no dash during the cooldown")
+    -- no dash, no ultimate outside play
+    G.state = "levelup"; G.dashCd = 0; G.ult = C.ULT.max
+    assert(not Sim.Dash(G) and not Sim.Ult(G), "dash/ultimate only in play")
+  end
+  -- E keeps going at the victory panel (the ultimate stays charged)
+  S = startClass("paladin")
+  S.invuln = true
+  S.ult = C.ULT.max
+  S.t = C.RUN_SECONDS - 0.01
+  tick(dt)
+  assert(mode() == "victory", "victory panel")
+  key("E", true)
+  assert(mode() == "play" and S.endless and S.ultN == 0 and S.ult == C.ULT.max, "E at the victory panel keeps going (no ultimate)")
+  key("E", true)
+  assert(S.ultN == 1, "then E fires the ultimate")
+  settle()
+  -- class cards name the ultimate
+  key("C", true)
+  for _, id in ipairs(C.VisibleClasses(ns.db)) do
+    local b = UI.panels.title.cards[id]
+    assert(b.ult and b.ult._text:find(C.CLASSES[id].ult.name, 1, true), id .. ": class card names the ultimate")
+  end
+  checkTitleLayout("0.7 class cards")
+  print("legendaries ok: none before 4:00, boss chest offers, Leave = upgrades, Take x2, never a duplicate, slots full, HUD, tally, save v4, every effect, Val'anyr, caps; E at victory; class cards")
 end
 try(SlashCmdList.AZEROTHSURVIVORS, "stress 600")
 for _ = 1, 600 do tick(dt) end

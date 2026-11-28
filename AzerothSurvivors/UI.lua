@@ -17,6 +17,9 @@ local SOURCES = {
   bomb  = { name = "Bomb", icon = "Interface\\Icons\\INV_Misc_Bomb_05", color = { 1, 0.55, 0.2 } },
   other = { name = "Other", icon = "Interface\\Icons\\INV_Misc_QuestionMark", color = { 0.7, 0.7, 0.7 } },
 }
+-- 0.7: ultimates and legendaries get their own results rows (S.dmgBy keys = their ids)
+for id, u in pairs(C.ULT_BY_ID) do SOURCES[id] = { name = u.name, icon = u.icon, color = u.color, ult = true } end
+for _, l in ipairs(C.LEGENDS) do SOURCES[l.id] = { name = l.short, icon = l.icon, color = l.color, legend = true } end
 UI.SOURCES = SOURCES
 UI.panels, UI.subs = panels, subs
 
@@ -110,6 +113,68 @@ function UI.Init(frame)
   limitText:SetTextColor(1, 0.75, 0.3)
   UI.limitText = limitText
 
+  -- 0.7: legendary slots (gold border) right of the skill row
+  hud.legend = {}
+  for i = 1, C.LEGEND_SLOTS do
+    local f = CreateFrame("Frame", nil, hud)
+    f:SetSize(24, 24)
+    f:SetPoint("TOPLEFT", 8 + WEAPON_SLOTS_MAX * 27 + 8 + (i - 1) * 29, -18)
+    f.edge = f:CreateTexture(nil, "BACKGROUND")
+    f.edge:SetPoint("TOPLEFT", -2, 2)
+    f.edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    f.edge:SetColorTexture(1, 0.75, 0.15, 1)
+    f.icon = f:CreateTexture(nil, "ARTWORK")
+    f.icon:SetAllPoints()
+    f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    f:Hide()
+    hud.legend[i] = f
+  end
+  UI.legendSlots = hud.legend
+
+  -- 0.7: the ultimate (E) and dash (Space) buttons at the bottom centre: the dark cover shrinks as they charge
+  local function hudButton(size, icon, keyText)
+    local b = CreateFrame("Frame", nil, hud)
+    b:SetSize(size, size)
+    b.glow = b:CreateTexture(nil, "BACKGROUND")
+    b.glow:SetPoint("TOPLEFT", -5, 5)
+    b.glow:SetPoint("BOTTOMRIGHT", 5, -5)
+    b.glow:SetColorTexture(1, 0.8, 0.2, 1)
+    b.glow:SetBlendMode("ADD")
+    b.glow:SetAlpha(0)
+    b.edge = b:CreateTexture(nil, "BORDER")
+    b.edge:SetPoint("TOPLEFT", -2, 2)
+    b.edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    b.edge:SetColorTexture(0, 0, 0, 0.85)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.icon:SetTexture(icon)
+    b.cover = b:CreateTexture(nil, "OVERLAY")
+    b.cover:SetPoint("TOPLEFT")
+    b.cover:SetPoint("TOPRIGHT")
+    b.cover:SetHeight(size)
+    b.cover:SetColorTexture(0, 0, 0, 0.65)
+    b.key = font(b, size > 40 and 14 or 10)
+    b.key:SetPoint("TOPLEFT", 2, -2)
+    b.key:SetText(keyText)
+    b.key:SetTextColor(1, 0.82, 0)
+    b.val = font(b, size > 40 and 13 or 11)
+    b.val:SetPoint("CENTER", 0, 0)
+    b.size = size
+    return b
+  end
+  local ult = hudButton(46, "Interface\\Icons\\INV_Misc_QuestionMark", "E")
+  ult:SetPoint("BOTTOM", 0, 14)
+  ult.name = font(ult, 10)
+  ult.name:SetPoint("BOTTOM", ult, "TOP", 0, 5)
+  ult.name:SetTextColor(1, 0.82, 0)
+  hud.ult = ult
+  UI.ultButton = ult
+  local dash = hudButton(30, "Interface\\Icons\\Ability_Druid_Dash", "Space")
+  dash:SetPoint("BOTTOMRIGHT", ult, "BOTTOMLEFT", -12, 0)
+  hud.dash = dash
+  UI.dashButton = dash
+
   debugText = font(hud, 10)
   debugText:SetPoint("BOTTOMLEFT", 6, 6)
   debugText:SetJustifyH("LEFT")
@@ -170,6 +235,12 @@ function UI.Init(frame)
     local startName = font(b, 10, "")
     startName:SetPoint("BOTTOMLEFT", 10, 7)
     startName:SetText("Starts with |cffffd100" .. C.WEAPONS[cd.start].name .. "|r")
+    if cd.ult then -- 0.7: the class ultimate on the same bottom line, right side
+      b.ult = font(b, 10, "")
+      b.ult:SetPoint("BOTTOMRIGHT", -8, 7)
+      b.ult:SetJustifyH("RIGHT")
+      b.ult:SetText("|cffffd100E|r: " .. cd.ult.name)
+    end
     b.best = font(b, 10, "")
     b.best:SetPoint("BOTTOMRIGHT", -8, 28)
     b.best:SetJustifyH("RIGHT")
@@ -372,6 +443,18 @@ function UI.Init(frame)
   ch.open:SetSize(200, 28)
   ch.open:SetPoint("CENTER", 0, -262)
   ch.open:SetScript("OnClick", function() ns.ChestAction() end)
+  -- 0.7: a legendary offer: Take (the first button) or Leave (the chest's normal upgrades)
+  ch.leave = CreateFrame("Button", nil, ch, "UIPanelButtonTemplate")
+  ch.leave:SetSize(200, 28)
+  ch.leave:SetPoint("CENTER", 110, -262)
+  ch.leave:SetText("Leave (L)")
+  ch.leave:SetScript("OnClick", function() ns.LeaveLegend() end)
+  ch.leave:Hide()
+  ch.hint = font(ch, 12, "")
+  ch.hint:SetPoint("CENTER", 0, -50)
+  ch.hint:SetWidth(460)
+  ch.hint:SetTextColor(0.8, 0.8, 0.8)
+  ch.hint:Hide()
   ch.cards = {}
   for i = 1, 3 do
     local b = CreateFrame("Frame", nil, ch)
@@ -592,6 +675,11 @@ function UI.BuildTally(S)
   table.sort(ban)
   lines[#lines + 1] = "|cffffd100Passives|r  " .. (#ps > 0 and table.concat(ps, ", ") or "none")
     .. (#ban > 0 and ("     |cffffd100Banished|r  " .. table.concat(ban, ", ")) or "")
+  if S.legends and #S.legends > 0 then -- 0.7
+    local lg = {}
+    for _, id in ipairs(S.legends) do local l = C.LEGEND_BY_ID[id]; lg[#lg + 1] = l and l.short or id end
+    lines[#lines + 1] = "|cffff8000Legendaries|r  " .. table.concat(lg, ", ")
+  end
   local lb = UI.LimitLine(S)
   if lb ~= "" then lines[#lines + 1] = "|cffffbf4d" .. lb .. "|r" end
   local p = S.p
@@ -722,6 +810,7 @@ function UI.Update(S, elapsed, dbg)
   end
   local mt = ((S.asc or 0) > 0 and ("Ascension " .. S.asc) or "") .. (S.endless and (((S.asc or 0) > 0 and "   " or "") .. "Endless") or "")
   if mt ~= hud.mt then hud.mt = mt; modeText:SetText(mt) end
+  UI.UpdateButtons(S)
   if banner.t > 0 then
     banner.t = banner.t - elapsed
     banner:SetAlpha(math.min(1, banner.t))
@@ -730,7 +819,38 @@ function UI.Update(S, elapsed, dbg)
   if dbg then debugText:SetText(dbg); debugText:Show() else debugText:Hide() end
 end
 
+-- 0.7: the E (ultimate) and Space (dash) buttons; the cover shows what is still to charge
+function UI.UpdateButtons(S)
+  local u = hud.ult
+  local ud = S.cdef and S.cdef.ult
+  if not ud then u:Hide() else
+    if u.cls ~= S.class then u.cls = S.class; u.icon:SetTexture(ud.icon); u.name:SetText(ud.name) end
+    local frac, ready = math.min(1, (S.ult or 0) / C.ULT.max), Sim.UltReady(S)
+    if (S.ultT or 0) > 0 then
+      u.cover:SetHeight(0.01)
+      u.val:SetText(string.format("%.0f", S.ultT))
+      u.glow:SetAlpha(0.35)
+    else
+      u.cover:SetHeight(math.max(0.01, u.size * (1 - frac)))
+      u.val:SetText(ready and "" or string.format("%d%%", floor(frac * 100)))
+      u.glow:SetAlpha(ready and (0.45 + 0.35 * math.sin(GetTime() * 6)) or 0)
+    end
+    u:Show()
+  end
+  local d = hud.dash
+  local cd = (S.dashCd or 0)
+  local full = C.DASH.cd * (S.legend and S.legend.warglaives and C.LEGEND_BY_ID.warglaives.dashCd or 1)
+  d.cover:SetHeight(math.max(0.01, d.size * math.min(1, cd / full)))
+  d.val:SetText(cd > 0 and string.format("%.0f", math.ceil(cd)) or "")
+end
+
 function UI.Slots(S)
+  -- 0.7: legendaries in their gold-bordered slots
+  for k, f in ipairs(hud.legend) do
+    local id = S.legends and S.legends[k]
+    local l = id and C.LEGEND_BY_ID[id]
+    if l then f.icon:SetTexture(l.icon); f:Show() else f:Hide() end
+  end
   local i = 0
   for _, w in ipairs(S.wlist) do
     i = i + 1
@@ -765,7 +885,30 @@ function UI.Chest(S)
   ch.title:SetText(S.chestN > 1 and ("Treasure Chest!  " .. S.chestN .. " upgrades") or "Treasure Chest!")
   for _, c in ipairs(ch.cards) do c:Hide() end
   ch.open:SetText("Open (SPACE)")
+  ch.open:ClearAllPoints()
+  ch.open:SetPoint("CENTER", 0, -262)
+  ch.leave:Hide()
+  ch.hint:Hide()
   chestList, chestShown, chestT = nil, 0, 0
+  local l = S.legendOffer and C.LEGEND_BY_ID[S.legendOffer]
+  if l then -- 0.7: a legendary instead of the upgrades: Take or Leave
+    ch.title:SetText("|cffff8000Legendary!|r")
+    ch.icon:SetTexture(l.icon)
+    ch.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local b = ch.cards[1]
+    b.name:SetText("|cffff8000" .. l.name .. "|r")
+    b.desc:SetText(C.LegendText(l))
+    b.icon:SetTexture(l.icon)
+    b.edge:SetColorTexture(1, 0.5, 0, 1)
+    b:Show()
+    ch.hint:SetText(string.format("Legendaries held: %d / %d.  Leave it and the chest gives its %d upgrade%s instead.",
+      #S.legends, C.LEGEND_SLOTS, S.chestN, S.chestN == 1 and "" or "s"))
+    ch.hint:Show()
+    ch.open:SetText("Take (SPACE)")
+    ch.open:ClearAllPoints()
+    ch.open:SetPoint("CENTER", -110, -262)
+    ch.leave:Show()
+  end
   UI.Show("chest")
 end
 
@@ -777,11 +920,19 @@ local function showCard(i)
   b.name:SetText(name)
   b.desc:SetText(text)
   b.icon:SetTexture(icon)
-  if c.kind == "evolve" then b.edge:SetColorTexture(1, 0.5, 0.1, 1) else b.edge:SetColorTexture(0.75, 0.6, 0.2, 0.9) end
+  if c.kind == "evolve" then b.edge:SetColorTexture(1, 0.5, 0.1, 1)
+  elseif c.kind == "legend" then b.edge:SetColorTexture(1, 0.5, 0, 1); b.name:SetText("|cffff8000" .. name .. "|r")
+  else b.edge:SetColorTexture(0.75, 0.6, 0.2, 0.9) end
   b:Show()
 end
 
 function UI.ChestOpened(S, list)
+  local ch = panels.chest
+  ch.leave:Hide()
+  ch.hint:Hide()
+  ch.open:ClearAllPoints()
+  ch.open:SetPoint("CENTER", 0, -262)
+  for _, c in ipairs(ch.cards) do c:Hide() end
   chestList, chestShown, chestT = list or {}, 0, 0
   if #chestList > 0 then chestShown = 1; showCard(1) end
   panels.chest.open:SetText(chestShown >= #chestList and "Continue (SPACE)" or "Reveal all (SPACE)")
